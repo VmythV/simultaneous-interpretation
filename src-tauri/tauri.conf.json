@@ -45,6 +45,9 @@
     "externalBin": [
       "binaries/audio-tap"
     ],
+    "resources": {
+      "../resources/speaker_campplus_zh.onnx": "speaker_campplus_zh.onnx"
+    },
     "macOS": {
       "minimumSystemVersion": "14.2",
       "signingIdentity": "-",

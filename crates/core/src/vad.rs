@@ -17,7 +17,7 @@ pub const WINDOW: usize = 512;
 const CONTEXT: usize = 64;
 const WINDOW_MS: u32 = (WINDOW as u32 * 1000) / TARGET_RATE; // 32ms
 
-fn env() -> Result<&'static ort::environment::Environment> {
+pub(crate) fn env() -> Result<&'static ort::environment::Environment> {
     static ENV: OnceLock<ort::environment::Environment> = OnceLock::new();
     if let Some(e) = ENV.get() {
         return Ok(e);

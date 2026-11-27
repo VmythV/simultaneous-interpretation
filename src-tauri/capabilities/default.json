@@ -6,10 +6,12 @@
     "main",
     "settings",
     "subtitle",
-    "history"
+    "history",
+    "report"
   ],
   "permissions": [
     "core:default",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size"
   ]
 }

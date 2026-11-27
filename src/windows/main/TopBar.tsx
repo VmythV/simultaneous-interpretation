@@ -1,9 +1,10 @@
 // 主窗口顶栏：状态、听什么、译成什么、音量、开始/停止、字幕、历史、设置
 import { api, formatHotkey, type Channel, type Source } from "../../lib/ipc";
 import { Button, IconButton, LangSelect, SOURCE_LABEL, Select, Spinner, cx } from "../../components/ui";
-import { IconGear, IconHistory, IconStop, IconSubtitle } from "../../components/icons";
+import { IconGear, IconHistory, IconSpark, IconStop, IconSubtitle } from "../../components/icons";
 import { useSettings, withTarget } from "../../store/settings";
 import { changeSource, startListening, stopListening, useSession } from "../../store/session";
+import { setPanelOpen } from "./panel";
 import { AppPicker } from "../../components/AppPicker";
 
 export function TopBar({ minimal }: { minimal: boolean }) {
@@ -15,6 +16,7 @@ export function TopBar({ minimal }: { minimal: boolean }) {
   const running = state === "running";
   const source: Source = running && runningSource ? runningSource : settings.source;
   const subtitleKey = formatHotkey(settings.hotkeys.subtitle);
+  const panelOpen = useSession((s) => s.panelOpen);
 
   return (
     <header data-tauri-drag-region className="flex h-[52px] shrink-0 items-center gap-2.5 pl-[84px] pr-3">
@@ -44,6 +46,15 @@ export function TopBar({ minimal }: { minimal: boolean }) {
       <div data-tauri-drag-region className="h-full flex-1" />
       {running && <Meters source={source} />}
       {!minimal && <StartStop />}
+      {!minimal && settings.summary.live && (
+        <IconButton
+          label="实时总结"
+          onClick={() => void setPanelOpen(!panelOpen)}
+          className={cx(panelOpen && "bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent")}
+        >
+          <IconSpark size={17} />
+        </IconButton>
+      )}
       <IconButton
         label={`悬浮字幕${subtitleKey ? `（${subtitleKey}）` : ""}`}
         onClick={() => void api.setSubtitleVisible(!subtitleVisible)}

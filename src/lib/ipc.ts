@@ -1,6 +1,7 @@
 // 与 Rust 后端通信：类型定义与命令封装（字段与 src-tauri/src 中的结构一一对应）
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { ReportDoc } from "../report/types";
 
 export type Source = "mic" | "system" | "both";
 /** 单个音源（权限、通道） */
@@ -45,6 +46,28 @@ export interface HotkeySettings {
   clickThrough: string;
 }
 
+export interface SummarySettings {
+  /** 进行中实时总结（主窗口右侧面板） */
+  live: boolean;
+  /** 结束后自动生成报告 */
+  report: boolean;
+  /** 和翻译用同一个服务和 Key */
+  useTranslateLlm: boolean;
+  preset: string;
+  baseUrl: string;
+  apiKey: string;
+  /** 空字符串为按服务商自动选 */
+  model: string;
+  noteModel: string;
+  /** 空字符串为跟随"译成" */
+  language: string;
+  scene: "auto" | "meeting" | "lecture" | "interview" | "other";
+  intervalMin: number;
+  concurrency: number;
+  extraPrompt: string;
+  minMinutes: number;
+}
+
 export interface Settings {
   onboarded: boolean;
   source: Source;
@@ -65,6 +88,9 @@ export interface Settings {
   subtitle: SubtitleSettings;
   hotkeys: HotkeySettings;
   history: { save: boolean };
+  /** 用本机声纹模型区分不同说话人 */
+  speakers: { enabled: boolean };
+  summary: SummarySettings;
 }
 
 export interface UiState {
@@ -83,7 +109,12 @@ export interface HistoryEntry {
   translation: string;
   startMs: number;
   endMs: number;
+  /** 说话人编号（这一路里从 0 开始）；不区分说话人时没有 */
+  speaker?: number | null;
 }
+
+/** 说话人名字：键是 "system:0" 这样的"通道:编号"，会议模式的"我"是 "mic" */
+export type SpeakerNames = Record<string, string>;
 
 export interface HistorySummary {
   id: string;
@@ -92,6 +123,8 @@ export interface HistorySummary {
   source: Source;
   count: number;
   preview: string;
+  /** 总结报告的标题（生成过报告才有） */
+  title?: string;
 }
 
 export interface HistoryRecord {
@@ -101,6 +134,9 @@ export interface HistoryRecord {
   source: Source;
   targetLang: string;
   entries: HistoryEntry[];
+  speakerNames?: SpeakerNames;
+  /** 保存了声纹，可以指定人数重新区分 */
+  hasVoices?: boolean;
 }
 
 export type ExportFormat = "txt" | "md" | "srt";
@@ -174,16 +210,52 @@ export type PipelineEvent =
   | { type: "trStart"; uttId: number; targetLang: string }
   | { type: "trDelta"; uttId: number; delta: string }
   | { type: "trDone"; uttId: number; text: string; ttftMs: number; speechToFirstMs: number; speechToDoneMs: number }
-  | { type: "trError"; uttId: number; message: string };
+  | { type: "trError"; uttId: number; message: string }
+  | { type: "speaker"; channel: Channel; uttId: number; speaker: number }
+  | { type: "speakersFinal"; labels: { channel: Channel; uttId: number; speaker: number }[] };
 
 export type Permission = "granted" | "denied" | "undetermined" | "unknown";
+
+// ───────────── 总结 ─────────────
+
+export type SummaryPhase = "idle" | "live" | "generating" | "done" | "failed";
+
+/** 片段笔记（进行中的要点时间线） */
+export interface ChunkNote {
+  index: number;
+  startMs: number;
+  endMs: number;
+  title: string;
+  points: { text: string; at?: number; children?: { text: string; at?: number }[] }[];
+  decisions: { text: string; at?: number }[];
+  todos: { task: string; owner?: string; due?: string; at?: number }[];
+  questions: { text: string; at?: number }[];
+}
+
+export interface SummaryState {
+  phase: SummaryPhase;
+  error?: string;
+  notes: ChunkNote[];
+  /** 实时思维导图 */
+  outline?: string;
+  report?: ReportDoc;
+  speakers: { token: string; key: string; label: string }[];
+  /** 进度说明 */
+  stage?: string;
+  updatedAt: number;
+}
+
+export type SummaryEvent = { type: "state"; id: string; state: SummaryState } | { type: "mindmapDelta"; id: string; text: string };
+
+/** 重新生成的范围：只补没完成的 / 复用片段笔记 / 全部重来 */
+export type Regenerate = "missing" | "report" | "full";
 
 export interface TestResult {
   text: string;
   ms: number;
 }
 
-export type SettingsTab = "general" | "stt" | "translate" | "subtitle" | "hotkeys";
+export type SettingsTab = "general" | "stt" | "translate" | "summary" | "subtitle" | "hotkeys";
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -202,6 +274,7 @@ export const api = {
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   testStt: (settings: Settings) => invoke<TestResult>("test_stt", { settings }),
   testTranslate: (settings: Settings) => invoke<TestResult>("test_translate", { settings }),
+  testSummary: (settings: Settings) => invoke<TestResult>("test_summary", { settings }),
   retranslate: (uttId: number, text: string) => invoke<void>("retranslate", { uttId, text }),
   openSettings: (tab?: SettingsTab) => invoke<void>("open_settings", { tab: tab ?? null }),
   getUiState: () => invoke<UiState>("get_ui_state"),
@@ -214,8 +287,21 @@ export const api = {
   deleteHistory: (id: string) => invoke<void>("delete_history", { id }),
   clearHistory: () => invoke<void>("clear_history"),
   exportHistory: (id: string, format: ExportFormat, title: string) => invoke<string | null>("export_history", { id, format, title }),
-  exportEntries: (entries: HistoryEntry[], format: ExportFormat, title: string) =>
-    invoke<string | null>("export_entries", { entries, format, title }),
+  exportEntries: (entries: HistoryEntry[], speakerNames: SpeakerNames, format: ExportFormat, title: string) =>
+    invoke<string | null>("export_entries", { entries, speakerNames, format, title }),
+  getSpeakerNames: () => invoke<SpeakerNames>("get_speaker_names"),
+  setSpeakerName: (key: string, name: string) => invoke<SpeakerNames>("set_speaker_name", { key, name }),
+  renameHistorySpeaker: (id: string, key: string, name: string) => invoke<HistoryRecord>("rename_history_speaker", { id, key, name }),
+  rediarizeHistory: (id: string, speakers: number | null) => invoke<HistoryRecord>("rediarize_history", { id, speakers }),
+  getSummary: (id: string) => invoke<SummaryState | null>("get_summary", { id }),
+  generateSummary: (id: string, mode: Regenerate) => invoke<void>("generate_summary", { id, mode }),
+  cancelSummary: (id: string) => invoke<void>("cancel_summary", { id }),
+  summarizeNow: () => invoke<void>("summarize_now"),
+  currentRecordId: () => invoke<string | null>("current_record_id"),
+  openReport: (id: string) => invoke<void>("open_report", { id }),
+  saveTextFile: (name: string, ext: "html" | "md" | "svg", filter: string, content: string) =>
+    invoke<string | null>("save_text_file", { name, ext, filter, content }),
+  openInBrowser: (id: string, content: string) => invoke<void>("open_in_browser", { id, content }),
   revealFile: (path: string) => invoke<void>("reveal_file", { path }),
 };
 
@@ -228,6 +314,9 @@ export const events = {
   requestToggle: (cb: () => void): Promise<UnlistenFn> => listen("request-toggle", () => cb()),
   requestSource: (cb: (s: Source) => void): Promise<UnlistenFn> => listen<Source>("request-source", (e) => cb(e.payload)),
   historyChanged: (cb: () => void): Promise<UnlistenFn> => listen("history-changed", () => cb()),
+  speakerNames: (cb: (names: SpeakerNames) => void): Promise<UnlistenFn> => listen<SpeakerNames>("speaker-names", (e) => cb(e.payload)),
+  summary: (cb: (ev: SummaryEvent) => void): Promise<UnlistenFn> => listen<SummaryEvent>("summary", (e) => cb(e.payload)),
+  reportOpen: (cb: (id: string) => void): Promise<UnlistenFn> => listen<string>("report-open", (e) => cb(e.payload)),
 };
 
 /** 本地时间格式化：2026-11-26 10:30 */

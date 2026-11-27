@@ -1,15 +1,20 @@
 // 记录区：原文（灰、小）+ 译文（深、大），自动滚到最新
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, formatDateTime, type ExportFormat } from "../../lib/ipc";
 import { Button, Menu, cx } from "../../components/ui";
 import { IconArrowDown, IconCheck, IconCopy, IconExport, IconTrash } from "../../components/icons";
 import { useSettings } from "../../store/settings";
-import { isMeeting, retranslate, toExportEntries, transcriptText, useSession, type Item } from "../../store/session";
+import { renameSpeaker, retranslate, toExportEntries, transcriptText, useSession, type Item } from "../../store/session";
+import { SpeakerTag } from "../../components/SpeakerTag";
+import { listSpeakers, speakerLabeler, type SpeakerTagInfo } from "../../lib/speakers";
 
 export function Transcript() {
   const items = useSession((s) => s.items);
   const translating = useSettings((s) => s.settings?.translate.enabled ?? true);
-  const meeting = isMeeting(items);
+  const names = useSession((s) => s.speakerNames);
+  const label = useMemo(() => speakerLabeler(items, names), [items, names]);
+  const suggestionKey = useMemo(() => [...new Set(listSpeakers(items, names).map((s) => s.label))].join("\n"), [items, names]);
+  const suggestions = useMemo(() => (suggestionKey ? suggestionKey.split("\n") : []), [suggestionKey]);
   const ref = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
 
@@ -31,7 +36,7 @@ export function Transcript() {
         ) : (
           <div className="selectable mx-auto flex max-w-[760px] flex-col gap-6">
             {items.map((it) => (
-              <Row key={it.id} item={it} translating={translating} meeting={meeting} />
+              <Row key={it.id} item={it} translating={translating} speaker={label(it)} suggestions={suggestions} />
             ))}
           </div>
         )}
@@ -49,7 +54,29 @@ export function Transcript() {
   );
 }
 
-function Row({ item, translating, meeting }: { item: Item; translating: boolean; meeting: boolean }) {
+interface RowProps {
+  item: Item;
+  translating: boolean;
+  speaker: SpeakerTagInfo | null;
+  suggestions: string[];
+}
+
+const sameSpeaker = (a: SpeakerTagInfo | null, b: SpeakerTagInfo | null) =>
+  a === b || (!!a && !!b && a.key === b.key && a.label === b.label && a.tone === b.tone && a.custom === b.custom);
+
+/** 长会话里几千句：只有内容变化的那一行重新渲染；屏幕外的行不排版（content-visibility） */
+const Row = memo(
+  function Row(props: RowProps) {
+    return (
+      <div style={{ contentVisibility: "auto", containIntrinsicSize: "auto 64px" }}>
+        <RowBody {...props} />
+      </div>
+    );
+  },
+  (a, b) => a.item === b.item && a.translating === b.translating && sameSpeaker(a.speaker, b.speaker) && a.suggestions === b.suggestions,
+);
+
+function RowBody({ item, translating, speaker, suggestions }: RowProps) {
   const body = (
     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
       <p
@@ -64,18 +91,10 @@ function Row({ item, translating, meeting }: { item: Item; translating: boolean;
       {translating && (item.final || item.trState !== "none") && <Translation item={item} />}
     </div>
   );
-  if (!meeting) return body;
-  const me = item.channel === "mic";
+  if (!speaker) return body;
   return (
     <div className="flex gap-3">
-      <span
-        className={cx(
-          "mt-[3px] h-5 shrink-0 rounded-md px-1.5 text-[11px] font-medium leading-5",
-          me ? "bg-accent-soft text-accent" : "bg-surface-2 text-fg-2",
-        )}
-      >
-        {me ? "我" : "对方"}
-      </span>
+      <SpeakerTag info={speaker} onRename={(k, n) => void renameSpeaker(k, n)} suggestions={suggestions} className="mt-[3px]" />
       {body}
     </div>
   );
@@ -160,7 +179,7 @@ export function BottomBar() {
   const doExport = async (format: ExportFormat) => {
     const title = `听译记录 ${formatDateTime(items[0]?.startAt ?? Date.now())}`;
     try {
-      const path = await api.exportEntries(toExportEntries(items), format, title);
+      const path = await api.exportEntries(toExportEntries(items), useSession.getState().speakerNames, format, title);
       if (path) setExported(path);
     } catch (e) {
       useSession.setState({ banner: { message: `导出失败：${errorText(e)}` } });

@@ -34,7 +34,8 @@ pub struct SttConfig {
 #[derive(Debug, Clone)]
 pub enum SttOut {
     Partial { key: u64, text: String },
-    Final { key: u64, text: String },
+    /// span：这句话在本次任务音频里的起止时间（毫秒，流式服务返回时才有）
+    Final { key: u64, text: String, span: Option<(u64, u64)> },
     /// 流式模式下一个任务（一次 VAD 片段）已结束
     TaskDone { task: u64 },
     Error(String),

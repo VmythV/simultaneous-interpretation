@@ -8,6 +8,7 @@ mod settings;
 mod shortcuts;
 mod state;
 mod subtitle;
+mod summary;
 mod tray;
 
 use std::time::Duration;
@@ -16,13 +17,25 @@ use tauri::{Manager, RunEvent, WindowEvent};
 
 use crate::state::AppState;
 
+/// 声纹模型：打包后在 App 的资源目录；开发时直接用仓库里的 resources/
+fn speaker_model(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let file = tingyi_core::speaker::MODEL_FILE;
+    let bundled = app.path().resource_dir().ok().map(|d| d.join(file));
+    let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources").join(file);
+    let found = bundled.into_iter().chain(cfg!(debug_assertions).then_some(dev)).find(|p| p.exists());
+    if found.is_none() {
+        eprintln!("没有找到声纹模型 {file}，不区分说话人（运行 scripts/fetch-models.sh 下载）");
+    }
+    found
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(shortcuts::plugin())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
-            app.manage(AppState::new(config_dir));
+            app.manage(AppState::new(config_dir, speaker_model(app.handle())));
             let handle = app.handle().clone();
 
             tray::create(&handle)?;
@@ -78,6 +91,7 @@ pub fn run() {
             commands::open_url,
             commands::test_stt,
             commands::test_translate,
+            commands::test_summary,
             commands::retranslate,
             commands::open_settings,
             commands::get_ui_state,
@@ -91,6 +105,18 @@ pub fn run() {
             commands::clear_history,
             commands::export_history,
             commands::export_entries,
+            commands::get_speaker_names,
+            commands::set_speaker_name,
+            commands::rename_history_speaker,
+            commands::rediarize_history,
+            commands::get_summary,
+            commands::generate_summary,
+            commands::cancel_summary,
+            commands::summarize_now,
+            commands::current_record_id,
+            commands::open_report,
+            commands::save_text_file,
+            commands::open_in_browser,
             commands::reveal_file,
         ])
         .build(tauri::generate_context!())
@@ -100,7 +126,7 @@ pub fn run() {
         // 点击 Dock 图标：重新显示主窗口
         RunEvent::Reopen { .. } => tray::show_main(app),
         // 退出前把未写入的历史记录落盘。麦克风随进程关闭，电脑声音辅助程序在 stdin 关闭后自行退出
-        RunEvent::Exit => app.state::<AppState>().history.end(),
+        RunEvent::Exit => app.state::<AppState>().history.end(None),
         _ => {}
     });
 }

@@ -2,8 +2,14 @@
 
 use std::path::Path;
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
+use tingyi_core::audio::Channel;
 use tingyi_core::pipeline::PipelineConfig;
+use tingyi_core::speaker::hub::SpeakerSettings;
+use tingyi_core::summary::types::Scene;
+use tingyi_core::summary::{ChunkRule, SummaryConfig};
 use tingyi_core::stt::{SttConfig, SttProviderKind};
 use tingyi_core::translate::{LlmConfig, TranslateSettings};
 use tingyi_core::vad::VadConfig;
@@ -79,6 +85,81 @@ impl Default for HistorySettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+pub struct SummarySettings {
+    /// 进行中实时总结（主窗口右侧面板）
+    pub live: bool,
+    /// 结束后自动生成报告
+    pub report: bool,
+    /// 和翻译用同一个服务和 Key
+    pub use_translate_llm: bool,
+    pub preset: String,
+    pub base_url: String,
+    pub api_key: String,
+    /// 报告用的模型；空字符串为按服务商自动选
+    pub model: String,
+    /// 整理片段笔记、实时总结用的模型；空字符串为按服务商自动选
+    pub note_model: String,
+    /// 报告语言；空字符串为跟随"译成"
+    pub language: String,
+    /// auto / meeting / lecture / interview / other
+    pub scene: String,
+    /// 实时总结间隔（分钟）
+    pub interval_min: u32,
+    /// 同时请求数
+    pub concurrency: u32,
+    /// 额外要求
+    pub extra_prompt: String,
+    /// 内容少于这么多分钟不自动生成报告
+    pub min_minutes: u32,
+}
+
+impl Default for SummarySettings {
+    fn default() -> Self {
+        let p = &presets::llm_presets()[0];
+        Self {
+            live: true,
+            report: true,
+            use_translate_llm: true,
+            preset: p.id.into(),
+            base_url: p.base_url.into(),
+            api_key: String::new(),
+            model: String::new(),
+            note_model: String::new(),
+            language: String::new(),
+            scene: "auto".into(),
+            interval_min: 5,
+            concurrency: 6,
+            extra_prompt: String::new(),
+            min_minutes: 2,
+        }
+    }
+}
+
+/// 按服务商自动选的总结模型：(报告, 片段笔记)
+pub fn default_summary_models(preset: &str, fallback: &str) -> (String, String) {
+    match preset {
+        "aliyun" => ("qwen-plus".into(), "qwen-flash".into()),
+        "deepseek" => ("deepseek-chat".into(), "deepseek-chat".into()),
+        "openai" => ("gpt-4.1-mini".into(), "gpt-4.1-mini".into()),
+        _ => (fallback.into(), fallback.into()),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpeakerPrefs {
+    /// 用本机声纹模型区分不同说话人
+    pub enabled: bool,
+}
+
+impl Default for SpeakerPrefs {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// 是否已完成首次启动向导
     pub onboarded: bool,
@@ -106,6 +187,8 @@ pub struct Settings {
     pub subtitle: SubtitleSettings,
     pub hotkeys: HotkeySettings,
     pub history: HistorySettings,
+    pub speakers: SpeakerPrefs,
+    pub summary: SummarySettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +240,8 @@ impl Default for Settings {
             subtitle: SubtitleSettings::default(),
             hotkeys: HotkeySettings::default(),
             history: HistorySettings::default(),
+            speakers: SpeakerPrefs::default(),
+            summary: SummarySettings::default(),
         }
     }
 }
@@ -276,7 +361,57 @@ impl Settings {
         }))
     }
 
-    pub fn pipeline_config(&self) -> Result<PipelineConfig, String> {
+    /// 总结用的大模型配置（不管开关是否打开；手动生成报告也用它）
+    pub fn summary_config(&self) -> Result<SummaryConfig, String> {
+        let s = &self.summary;
+        let (preset, base_url, key, fallback_model) = if s.use_translate_llm {
+            let t = &self.translate;
+            (t.preset.clone(), t.base_url.clone(), self.llm_key(), t.model.clone())
+        } else {
+            (s.preset.clone(), s.base_url.clone(), s.api_key.clone(), String::new())
+        };
+        if key.trim().is_empty() {
+            return Err("还没有填写总结用的 API Key（设置 → 总结）".into());
+        }
+        if base_url.trim().is_empty() {
+            return Err("总结用的服务地址为空（设置 → 总结）".into());
+        }
+        let (auto_report, auto_note) = default_summary_models(&preset, &fallback_model);
+        let model = Some(s.model.trim().to_string()).filter(|m| !m.is_empty()).unwrap_or(auto_report);
+        let note_model = Some(s.note_model.trim().to_string()).filter(|m| !m.is_empty()).unwrap_or(auto_note);
+        if model.is_empty() {
+            return Err("还没有选择总结用的模型（设置 → 总结）".into());
+        }
+        let llm = |model: String| LlmConfig {
+            base_url: base_url.trim().into(),
+            api_key: key.trim().into(),
+            model,
+            temperature: 0.3,
+            prompt: None,
+            extra_body: None,
+        };
+        Ok(SummaryConfig {
+            llm: llm(model),
+            note_llm: llm(note_model),
+            language: Some(s.language.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| self.target_lang.clone()),
+            scene: Scene::parse(&s.scene),
+            extra: s.extra_prompt.clone(),
+            chunk: ChunkRule { target_ms: s.interval_min.clamp(2, 20) as u64 * 60_000, ..Default::default() },
+            live_outline: s.live,
+        })
+    }
+
+    /// speaker_model：声纹模型路径（找不到模型时为 None，不区分说话人）
+    pub fn pipeline_config(&self, speaker_model: Option<PathBuf>) -> Result<PipelineConfig, String> {
+        // 会议模式下麦克风就是「我」，只区分电脑声音那一路
+        let speakers = speaker_model.filter(|_| self.speakers.enabled).map(|model| SpeakerSettings {
+            model,
+            channels: match self.source {
+                Source::Mic => vec![Channel::Mic],
+                Source::System | Source::Both => vec![Channel::System],
+            },
+            diarizer: Default::default(),
+        });
         Ok(PipelineConfig {
             vad: VadConfig {
                 threshold: self.vad_threshold.clamp(0.2, 0.9),
@@ -288,6 +423,7 @@ impl Settings {
             stt: self.stt_config()?,
             translate: self.translate_settings()?,
             speculative: false,
+            speakers,
         })
     }
 }
@@ -305,7 +441,7 @@ mod tests {
         assert_eq!(s.silence_ms, 500);
         // 共用 Key
         assert_eq!(s.llm_key(), "k");
-        let cfg = s.pipeline_config().unwrap();
+        let cfg = s.pipeline_config(None).unwrap();
         assert_eq!(cfg.vad.min_silence_ms, 500);
         assert_eq!(cfg.translate.unwrap().llm.api_key, "k");
     }
@@ -313,6 +449,6 @@ mod tests {
     #[test]
     fn missing_key_is_reported() {
         let s = Settings::default();
-        assert!(s.pipeline_config().unwrap_err().contains("API Key"));
+        assert!(s.pipeline_config(None).unwrap_err().contains("API Key"));
     }
 }

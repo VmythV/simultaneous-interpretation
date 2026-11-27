@@ -156,6 +156,13 @@ export const IconSubtitle = (p: P) => (
   </Svg>
 );
 
+export const IconSpark = (p: P) => (
+  <Svg {...p}>
+    <path d="M11 3.5l1.8 5.2 5.2 1.8-5.2 1.8L11 17.5l-1.8-5.2-5.2-1.8 5.2-1.8z" />
+    <path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
+  </Svg>
+);
+
 export const IconHistory = (p: P) => (
   <Svg {...p}>
     <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />

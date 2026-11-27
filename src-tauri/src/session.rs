@@ -84,7 +84,7 @@ pub async fn start(app: &AppHandle, state: &AppState) -> Result<(), String> {
     }
     let settings = state.settings();
     let source = settings.source;
-    let cfg = settings.pipeline_config()?;
+    let cfg = settings.pipeline_config(state.speaker_model.clone())?;
     emit_state(app, SessionState::Starting, Some(source), None);
 
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
@@ -112,6 +112,8 @@ pub async fn start(app: &AppHandle, state: &AppState) -> Result<(), String> {
     };
 
     state.history.begin(source, &settings.target_lang, settings.history.save);
+    let _ = app.emit("speaker-names", state.history.speaker_names());
+    state.summary.on_start(app);
     let app2 = app.clone();
     let forward = tauri::async_runtime::spawn(async move {
         while let Some(ev) = ev_rx.recv().await {
@@ -133,9 +135,10 @@ pub async fn stop(app: &AppHandle, state: &AppState) {
     emit_state(app, SessionState::Stopping, None, None);
     // 停止采集会等待辅助程序退出（最多约 1 秒），放到阻塞线程里
     let _ = tauri::async_runtime::spawn_blocking(move || drop(captures)).await;
-    pipeline.shutdown().await;
+    let voices = pipeline.shutdown().await;
     let _ = forward.await;
-    state.history.end();
+    state.history.end(voices);
+    state.summary.on_stop(app);
     emit_state(app, SessionState::Idle, None, None);
 }
 

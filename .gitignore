@@ -5,3 +5,5 @@ node_modules/
 dist/
 /src-tauri/binaries/
 /src-tauri/gen/
+# 声纹模型较大（28MB），由 scripts/fetch-models.sh 下载
+/resources/speaker_campplus_zh.onnx

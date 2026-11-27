@@ -12,7 +12,8 @@ use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 
-use crate::audio::{CaptureMsg, CaptureSender, Channel};
+use crate::audio::{CaptureMsg, CaptureSender, Channel, TARGET_RATE};
+use crate::speaker::hub::{SpeakerData, SpeakerHub, SpeakerSettings};
 use crate::stt::aliyun::AliyunStream;
 use crate::stt::{SttConfig, SttOut, SttProviderKind, clean_text, is_hallucination};
 use crate::translate::{TranslateRequest, TranslateSettings, lang, openai_chat};
@@ -28,6 +29,8 @@ pub struct PipelineConfig {
     /// 实测百炼在断句那一刻的临时结果常常还差最后一两个字，最终结果一变就得重译，
     /// 收益不稳定且多一次请求，所以默认关闭（见 docs/M2.md）。
     pub speculative: bool,
+    /// 区分说话人；None 表示不区分
+    pub speakers: Option<SpeakerSettings>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -50,6 +53,18 @@ pub enum PipelineEvent {
     /// ttft_ms：请求到首字；speech_to_first_ms：说完到译文首字；speech_to_done_ms：说完到译文完成
     TrDone { utt_id: u64, text: String, ttft_ms: u64, speech_to_first_ms: u64, speech_to_done_ms: u64 },
     TrError { utt_id: u64, message: String },
+    /// 一句话是谁说的（区分说话人时）。speaker 是这一路里的说话人编号（从 0 开始），之后可能被更新
+    Speaker { channel: Channel, utt_id: u64, speaker: u32 },
+    /// 停止后统一重新归类的结果，覆盖之前的 Speaker
+    SpeakersFinal { labels: Vec<SpeakerLabel> },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerLabel {
+    pub channel: Channel,
+    pub utt_id: u64,
+    pub speaker: u32,
 }
 
 pub type EventSender = mpsc::UnboundedSender<PipelineEvent>;
@@ -61,6 +76,7 @@ struct Shared {
     events: EventSender,
     next_utt: AtomicU64,
     http: reqwest::Client,
+    spk: Option<Arc<SpeakerHub>>,
 }
 
 impl Shared {
@@ -106,7 +122,19 @@ impl Pipeline {
             .as_ref()
             .map(|t| (t.target_lang.clone(), t.fallback_lang.clone()))
             .unwrap_or_else(|| ("zh".into(), "en".into()));
-        let shared = Arc::new(Shared { cfg, langs: std::sync::RwLock::new(langs), events, next_utt: AtomicU64::new(1), http });
+        let spk = cfg.speakers.clone().map(|s| {
+            let (ev1, ev2) = (events.clone(), events.clone());
+            Arc::new(SpeakerHub::start(
+                s,
+                move |(channel, utt_id, speaker)| {
+                    let _ = ev1.send(PipelineEvent::Speaker { channel, utt_id, speaker });
+                },
+                move |message| {
+                    let _ = ev2.send(PipelineEvent::Info { channel: None, message });
+                },
+            ))
+        });
+        let shared = Arc::new(Shared { cfg, langs: std::sync::RwLock::new(langs), events, next_utt: AtomicU64::new(1), http, spk });
         let (input, input_rx) = mpsc::unbounded_channel();
         let (stop, stop_rx) = oneshot::channel();
         // 预热翻译服务的连接（TLS 握手），第一句翻译不用再等建连接
@@ -130,12 +158,20 @@ impl Pipeline {
         self.input.clone()
     }
 
-    /// 停止：结束正在说的句子，等待在途的识别和翻译完成（最多约 10 秒）
-    pub async fn shutdown(mut self) {
+    /// 停止：结束正在说的句子，等待在途的识别和翻译完成（最多约 10 秒）；区分说话人时统一重新归类，
+    /// 发出 SpeakersFinal，并返回可保存的声纹数据
+    pub async fn shutdown(mut self) -> Option<SpeakerData> {
         if let Some(s) = self.stop.take() {
             let _ = s.send(());
         }
         let _ = tokio::time::timeout(Duration::from_secs(12), &mut self.router).await;
+        let hub = self.shared.spk.clone()?;
+        let (labels, data) = tokio::task::spawn_blocking(move || hub.finish()).await.ok()?;
+        if !labels.is_empty() {
+            let labels = labels.into_iter().map(|(channel, utt_id, speaker)| SpeakerLabel { channel, utt_id, speaker }).collect();
+            self.shared.emit(PipelineEvent::SpeakersFinal { labels });
+        }
+        data
     }
 }
 
@@ -174,6 +210,8 @@ async fn router(sh: Arc<Shared>, mut input: mpsc::UnboundedReceiver<CaptureMsg>,
 /// 一句话在识别阶段的记录
 struct Pending {
     utt_id: u64,
+    /// 所属的语音段（VAD 断句）编号
+    seg: u64,
     /// 断句时记录的"说完"时刻
     voice_end: Option<Instant>,
     /// 最近一次临时结果
@@ -183,8 +221,8 @@ struct Pending {
 }
 
 impl Pending {
-    fn new(utt_id: u64, voice_end: Option<Instant>) -> Self {
-        Self { utt_id, voice_end, last_partial: String::new(), speculated: None }
+    fn new(utt_id: u64, voice_end: Option<Instant>, seg: u64) -> Self {
+        Self { utt_id, seg, voice_end, last_partial: String::new(), speculated: None }
     }
 }
 
@@ -208,6 +246,11 @@ async fn channel_worker(
         .then(|| AliyunStream::spawn(sh.cfg.stt.clone(), stt_tx.clone()));
 
     let speculative = sh.cfg.speculative && sh.cfg.translate.is_some() && stream.is_some();
+    // 区分说话人：每段话结束后交给后台算声纹；句子识别完成后按时间范围取说话人
+    let spk = sh.spk.clone().filter(|h| h.wants(channel));
+    let mut seg_no: u64 = 0;
+    // 语音段编号 → 起点（这一路的毫秒数），用来把识别结果里句子的相对时间换算过来
+    let mut seg_starts: HashMap<u64, u64> = HashMap::new();
     let mut pending: HashMap<u64, Pending> = HashMap::new();
     let mut seg_key: u64 = 0;
     // 流式：第几个识别任务（与 AliyunStream 内部的任务序号一致，用于从 key 找到所属任务）
@@ -254,8 +297,11 @@ async fn channel_worker(
                 };
                 for ev in vad_events {
                     match ev {
-                        VadEvent::SpeechStart { pre_roll, .. } => {
+                        VadEvent::SpeechStart { at_ms, pre_roll } => {
                             sh.emit(PipelineEvent::SpeechStart { channel });
+                            seg_no += 1;
+                            seg_starts.insert(seg_no, at_ms);
+                            seg_starts.retain(|k, _| k + 64 > seg_no);
                             if let Some(s) = &stream {
                                 s.begin();
                                 s.audio(pre_roll);
@@ -271,6 +317,10 @@ async fn channel_worker(
                         VadEvent::SpeechEnd { at_ms, last_voice_ms, segment, speech_ms, .. } => {
                             sh.emit(PipelineEvent::SpeechEnd { channel, speech_ms });
                             let voice_end = Instant::now() - Duration::from_millis(at_ms.saturating_sub(last_voice_ms));
+                            if let Some(h) = &spk {
+                                let start = at_ms.saturating_sub(segment.len() as u64 * 1000 / TARGET_RATE as u64);
+                                h.segment(channel, seg_no, start, at_ms, speech_ms, segment.clone());
+                            }
                             if let Some(s) = &stream {
                                 s.end();
                                 if speculative {
@@ -296,12 +346,12 @@ async fn channel_worker(
                                 }
                             } else if speech_ms >= min_speech_ms {
                                 seg_key += 1;
-                                pending.insert(seg_key, Pending::new(sh.new_utt(), Some(voice_end)));
+                                pending.insert(seg_key, Pending::new(sh.new_utt(), Some(voice_end), seg_no));
                                 open_work += 1;
                                 let (cfg, http, tx, key) = (sh.cfg.stt.clone(), sh.http.clone(), stt_tx.clone(), seg_key);
                                 tokio::spawn(async move {
                                     let out = match crate::stt::openai::transcribe(&http, &cfg, &segment).await {
-                                        Ok(text) => SttOut::Final { key, text },
+                                        Ok(text) => SttOut::Final { key, text, span: None },
                                         Err(e) => SttOut::Error(format!("#{key} {e}")),
                                     };
                                     let _ = tx.send(out);
@@ -313,12 +363,12 @@ async fn channel_worker(
             }
             Some(out) = stt_rx.recv() => match out {
                 SttOut::Partial { key, text } => {
-                    let p = pending.entry(key).or_insert_with(|| Pending::new(sh.new_utt(), None));
+                    let p = pending.entry(key).or_insert_with(|| Pending::new(sh.new_utt(), None, key / 10_000));
                     p.last_partial = text.clone();
                     sh.emit(PipelineEvent::SttPartial { channel, utt_id: p.utt_id, text });
                 }
-                SttOut::Final { key, text } => {
-                    let p = pending.remove(&key).unwrap_or_else(|| Pending::new(sh.new_utt(), None));
+                SttOut::Final { key, text, span } => {
+                    let p = pending.remove(&key).unwrap_or_else(|| Pending::new(sh.new_utt(), None, key / 10_000));
                     if stream.is_none() {
                         open_work = open_work.saturating_sub(1);
                     }
@@ -336,6 +386,14 @@ async fn channel_worker(
                         lang: lang.clone(),
                         latency_ms: voice_end.elapsed().as_millis() as u64,
                     });
+                    if let Some(h) = &spk {
+                        // 句子时间是相对本段开头的；明显超出本段的（服务按连接计时等）不用，改用整段范围
+                        let now = seg.now_ms();
+                        let abs = span
+                            .and_then(|(b, e)| seg_starts.get(&p.seg).map(|s| (s + b, s + e)))
+                            .filter(|(_, e)| *e <= now + 3000);
+                        h.utterance(channel, p.utt_id, p.seg, abs);
+                    }
                     let translated = p.speculated.as_deref() == Some(normalize(&text).as_str());
                     let _ = final_tx.send(TrJob { utt_id: p.utt_id, channel, text, lang, voice_end, kind: JobKind::Final { translated } });
                 }

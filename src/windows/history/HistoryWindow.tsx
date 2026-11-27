@@ -4,6 +4,8 @@ import { api, errorText, events, formatDateTime, type ExportFormat, type History
 import { Button, Menu, SOURCE_LABEL, cx } from "../../components/ui";
 import { IconCheck, IconCopy, IconExport, IconHistory, IconTrash } from "../../components/icons";
 import { useSettings } from "../../store/settings";
+import { SpeakerTag } from "../../components/SpeakerTag";
+import { listSpeakers, speakerLabeler } from "../../lib/speakers";
 
 function friendlyDate(ms: number): string {
   const d = new Date(ms);
@@ -98,7 +100,14 @@ export function HistoryWindow() {
               <div className="text-[11px] text-fg-3">
                 {SOURCE_LABEL[s.source]} · {s.count} 句
               </div>
-              <div className="truncate text-xs text-fg-2">{s.preview}</div>
+              {s.title ? (
+                <div className="truncate text-xs font-medium text-fg">
+                  <span className="mr-1 text-accent">✦</span>
+                  {s.title}
+                </div>
+              ) : (
+                <div className="truncate text-xs text-fg-2">{s.preview}</div>
+              )}
             </button>
           ))}
         </div>
@@ -106,7 +115,7 @@ export function HistoryWindow() {
 
       <main className="flex min-w-0 flex-1 flex-col">
         {record ? (
-          <Detail record={record} onDeleted={() => void reload()} />
+          <Detail record={record} onChanged={setRecord} onDeleted={() => void reload()} />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
             <IconHistory size={28} className="text-fg-3" />
@@ -123,11 +132,31 @@ export function HistoryWindow() {
   );
 }
 
-function Detail({ record, onDeleted }: { record: HistoryRecord; onDeleted: () => void }) {
+function Detail({ record, onChanged, onDeleted }: { record: HistoryRecord; onChanged: (r: HistoryRecord) => void; onDeleted: () => void }) {
   const [copied, setCopied] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [exported, setExported] = useState<string | null>(null);
-  const meeting = record.entries.some((e) => e.channel === "mic") && record.entries.some((e) => e.channel === "system");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const names = record.speakerNames ?? {};
+  const label = speakerLabeler(record.entries, names);
+  const speakers = listSpeakers(record.entries, names);
+  const suggestions = [...new Set(speakers.map((s) => s.label))];
+  const rename = (key: string, name: string) => void api.renameHistorySpeaker(record.id, key, name).then(onChanged);
+  const rediarize = async (n: number | null) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await api.rediarizeHistory(record.id, n);
+      onChanged(r);
+      const count = listSpeakers(r.entries, r.speakerNames ?? {}).filter((s) => s.key !== "mic").length;
+      setNote(n ? `已按 ${n} 人重新区分` : `已重新区分，共 ${Math.max(count, 1)} 人`);
+    } catch (e) {
+      setNote(`重新区分失败：${errorText(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     setConfirmDelete(false);
@@ -137,7 +166,8 @@ function Detail({ record, onDeleted }: { record: HistoryRecord; onDeleted: () =>
   const copy = async () => {
     const text = record.entries
       .map((e) => {
-        const who = meeting ? `${e.channel === "mic" ? "我" : "对方"}：` : "";
+        const t = label(e);
+        const who = t ? `${t.label}：` : "";
         return e.translation ? `${who}${e.text}\n${e.translation}` : `${who}${e.text}`;
       })
       .join("\n\n");
@@ -171,6 +201,26 @@ function Detail({ record, onDeleted }: { record: HistoryRecord; onDeleted: () =>
             已导出，在访达中显示
           </button>
         )}
+        {note && <span className="mr-1 text-xs text-fg-3">{note}</span>}
+        {record.hasVoices && (
+          <Menu
+            placement="down"
+            align="right"
+            trigger={(toggle) => (
+              <Button size="sm" variant="ghost" onClick={toggle} disabled={busy}>
+                {busy ? "正在区分…" : "说话人"}
+              </Button>
+            )}
+            items={[
+              { label: "重新区分（自动判断人数）", hint: "按声纹重新归类", onSelect: () => void rediarize(null) },
+              ...[2, 3, 4, 5, 6, 8].map((n) => ({ label: `按 ${n} 人区分`, hint: n === 2 ? "人数分错时，指定实际人数" : undefined, onSelect: () => void rediarize(n) })),
+            ]}
+          />
+        )}
+        <Button size="sm" onClick={() => void api.openReport(record.id)}>
+          <span className="text-accent">✦</span>
+          总结报告
+        </Button>
         <Button size="sm" variant="ghost" onClick={() => void copy()}>
           {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
           {copied ? "已复制" : "复制"}
@@ -200,16 +250,10 @@ function Detail({ record, onDeleted }: { record: HistoryRecord; onDeleted: () =>
           {record.entries.map((e) => (
             <div key={e.id} className="flex gap-3">
               <span className="mt-[3px] w-11 shrink-0 text-[11px] tabular-nums text-fg-3">{clock(e.startMs)}</span>
-              {meeting && (
-                <span
-                  className={cx(
-                    "mt-[1px] h-5 shrink-0 rounded-md px-1.5 text-[11px] font-medium leading-5",
-                    e.channel === "mic" ? "bg-accent-soft text-accent" : "bg-surface-2 text-fg-2",
-                  )}
-                >
-                  {e.channel === "mic" ? "我" : "对方"}
-                </span>
-              )}
+              {(() => {
+                const t = label(e);
+                return t && <SpeakerTag info={t} onRename={rename} suggestions={suggestions} className="mt-[1px]" />;
+              })()}
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <p className={cx("break-words leading-relaxed", e.translation ? "text-[14px] text-fg-2" : "text-[15px] text-fg")}>{e.text}</p>
                 {e.translation && <p className="break-words text-[16px] font-medium leading-relaxed text-fg">{e.translation}</p>}

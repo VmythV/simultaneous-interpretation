@@ -1,7 +1,9 @@
 //! 听译 M0 命令行 demo：验证音频采集、VAD 断句、语音识别和翻译。
 
 mod config;
+mod diarize;
 mod run;
+mod summarize;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -92,6 +94,52 @@ enum Cmd {
     SttFile { file: PathBuf },
     /// 翻译一句话（自动判断方向）
     Translate { text: String },
+    /// 计算几段 16kHz WAV 的声纹，两两比较相似度
+    SpkEmbed {
+        files: Vec<PathBuf>,
+        #[arg(long, default_value = "resources/speaker_campplus_zh.onnx")]
+        model: PathBuf,
+    },
+    /// 对 16kHz WAV 做断句 + 区分说话人（模拟实时），可与 RTTM 标准答案对比
+    Diarize {
+        file: PathBuf,
+        #[arg(long)]
+        rttm: Option<PathBuf>,
+        #[arg(long, default_value = "resources/speaker_campplus_zh.onnx")]
+        model: PathBuf,
+        /// 实时归类：与已知说话人相似度达到它算同一人
+        #[arg(long, default_value_t = 0.5)]
+        join: f32,
+        /// 会后归类：平均相似度达到它的两类合并
+        #[arg(long, default_value_t = 0.4)]
+        threshold: f32,
+        /// 指定人数
+        #[arg(long)]
+        speakers: Option<usize>,
+        #[arg(long, default_value_t = 500)]
+        silence_ms: u32,
+    },
+    /// 对一条历史记录（JSON）生成总结报告，打印各部分的耗时
+    Summarize {
+        file: PathBuf,
+        /// 输出（报告 + 原文，可用 scripts/report-sample.mjs 渲染）
+        #[arg(long, default_value = "target/report.json")]
+        out: PathBuf,
+        /// 模拟"边听边整理"：先整理进行中能切出的片段，只计算停止之后的耗时
+        #[arg(long)]
+        live: bool,
+        #[arg(long, default_value_t = 6)]
+        concurrency: usize,
+        #[arg(long, default_value = "qwen-plus")]
+        model: String,
+        #[arg(long, default_value = "qwen-plus")]
+        note_model: String,
+        /// 每片时长（分钟）
+        #[arg(long, default_value_t = 5)]
+        chunk_min: u64,
+        #[arg(long, default_value = "zh")]
+        language: String,
+    },
     /// 完整流程：采集 → 断句 → 识别 → 翻译
     Run {
         #[arg(long, value_enum, default_value = "mic")]
@@ -115,6 +163,9 @@ enum Cmd {
         /// 开启抢先翻译（对比延迟用）
         #[arg(long)]
         speculative: bool,
+        /// 区分说话人（需要 resources/speaker_campplus_zh.onnx）
+        #[arg(long)]
+        diarize: bool,
     },
 }
 
@@ -131,8 +182,15 @@ async fn main() -> Result<()> {
         Cmd::VadFile { file, silence_ms } => vad_file(file, silence_ms),
         Cmd::SttFile { file } => run::stt_file(&file).await,
         Cmd::Translate { text } => run::translate_once(&text).await,
-        Cmd::Run { source, mic, opts, secs, no_translate, file, silence_ms, speculative } => {
-            run::run(source, mic, opts, secs, no_translate, file, silence_ms, speculative).await
+        Cmd::SpkEmbed { files, model } => diarize::embed_files(&model, &files),
+        Cmd::Summarize { file, out, live, concurrency, model, note_model, chunk_min, language } => {
+            summarize::summarize(&file, &out, summarize::Opts { live, concurrency, model, note_model, chunk_min, language }).await
+        }
+        Cmd::Diarize { file, rttm, model, join, threshold, speakers, silence_ms } => {
+            diarize::diarize_file(&model, &file, rttm.as_deref(), join, threshold, speakers, silence_ms)
+        }
+        Cmd::Run { source, mic, opts, secs, no_translate, file, silence_ms, speculative, diarize } => {
+            run::run(source, mic, opts, secs, no_translate, file, silence_ms, speculative, diarize).await
         }
     }
 }

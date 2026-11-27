@@ -11,10 +11,12 @@ import {
   type SessionState,
   type SettingsTab,
   type SingleSource,
+  type SpeakerNames,
   type Source,
   type UiState,
 } from "../lib/ipc";
 import { useSettings } from "./settings";
+import { speakerLabeler } from "../lib/speakers";
 
 export type TrState = "none" | "pending" | "streaming" | "done" | "error";
 
@@ -29,6 +31,8 @@ export interface Item {
   /** 第一次出现 / 确定的时间（导出 SRT 用） */
   startAt: number;
   endAt?: number;
+  /** 说话人编号（这一路里从 0 开始） */
+  speaker?: number | null;
 }
 
 export interface Banner {
@@ -51,6 +55,10 @@ interface SessionStore {
   /** 缺少权限时显示的提示 */
   permissionIssue: SingleSource | null;
   ui: UiState;
+  /** 本次会话的说话人名字 */
+  speakerNames: SpeakerNames;
+  /** 主窗口右侧的实时总结面板 */
+  panelOpen: boolean;
   clear: () => void;
   dismissBanner: () => void;
 }
@@ -67,6 +75,8 @@ export const useSession = create<SessionStore>(() => ({
   banner: null,
   permissionIssue: null,
   ui: { subtitleVisible: false, clickThrough: false },
+  speakerNames: {},
+  panelOpen: false,
   clear: () => useSession.setState({ items: [] }),
   dismissBanner: () => useSession.setState({ banner: null }),
 }));
@@ -77,7 +87,8 @@ const get = useSession.getState;
 /** 把错误信息转成横幅，必要时附带"去设置"按钮 */
 export function toBanner(message: string): Banner {
   const keyProblem = /API Key|401|403|Unauthorized|invalid_api_key|InvalidApiKey/i.test(message);
-  const isTranslate = /翻译/.test(message);
+  const isTranslate = /翻译|大模型/.test(message);
+  if (/总结/.test(message)) return { message, action: { label: "检查设置", tab: "summary" } };
   if (keyProblem || /地址|模型|Model|model/i.test(message)) {
     return { message, action: { label: "检查设置", tab: isTranslate ? "translate" : "stt" } };
   }
@@ -170,6 +181,14 @@ function onPipeline(ev: PipelineEvent) {
     case "error":
       set({ banner: toBanner(ev.message) });
       break;
+    case "speaker":
+      updateItem(ev.uttId, (it) => (it.speaker === ev.speaker ? it : { ...it, speaker: ev.speaker }));
+      break;
+    case "speakersFinal": {
+      const map = new Map(ev.labels.map((l) => [l.uttId, l.speaker]));
+      set({ items: get().items.map((it) => (map.has(it.id) && map.get(it.id) !== it.speaker ? { ...it, speaker: map.get(it.id) } : it)) });
+      break;
+    }
     default:
       break;
   }
@@ -188,6 +207,7 @@ export async function initSessionListeners(controller = false) {
     events.pipeline(onPipeline),
     events.session(onSession),
     events.uiState((ui) => set({ ui })),
+    events.speakerNames((speakerNames) => set({ speakerNames })),
     ...(controller
       ? [
           events.requestToggle(() => {
@@ -199,8 +219,8 @@ export async function initSessionListeners(controller = false) {
         ]
       : []),
   ]);
-  const [state, ui] = await Promise.all([api.getSessionState(), api.getUiState()]);
-  set({ state, ui });
+  const [state, ui, speakerNames] = await Promise.all([api.getSessionState(), api.getUiState(), api.getSpeakerNames().catch(() => ({}))]);
+  set({ state, ui, speakerNames });
   return () => un.forEach((f) => f());
 }
 
@@ -282,12 +302,18 @@ export function isMeeting(items: Item[]): boolean {
   return items.some((i) => i.channel === "mic") && items.some((i) => i.channel === "system");
 }
 
+/** 给本次会话的说话人改名（所有窗口同步） */
+export async function renameSpeaker(key: string, name: string) {
+  set({ speakerNames: await api.setSpeakerName(key, name) });
+}
+
 export function transcriptText(items: Item[]): string {
-  const meeting = isMeeting(items);
+  const label = speakerLabeler(items, get().speakerNames);
   return items
     .filter((it) => it.final && it.text)
     .map((it) => {
-      const who = meeting ? `${it.channel === "mic" ? "我" : "对方"}：` : "";
+      const t = label(it);
+      const who = t ? `${t.label}：` : "";
       return it.translation ? `${who}${it.text}\n${it.translation}` : `${who}${it.text}`;
     })
     .join("\n\n");
@@ -304,5 +330,6 @@ export function toExportEntries(items: Item[]): HistoryEntry[] {
     translation: it.translation,
     startMs: Math.max(0, it.startAt - base),
     endMs: Math.max(0, (it.endAt ?? it.startAt) - base),
+    speaker: it.speaker ?? null,
   }));
 }

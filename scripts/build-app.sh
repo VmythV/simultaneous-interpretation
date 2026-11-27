@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+scripts/fetch-models.sh
 scripts/build-audio-tap.sh
 
 CERT="TingYi Local Signing"

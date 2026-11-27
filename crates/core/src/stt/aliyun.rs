@@ -216,7 +216,8 @@ async fn run_task(
                         let key = task_seq * 10_000 + sentence_id;
                         let text = s["text"].as_str().unwrap_or_default().to_string();
                         if s["sentence_end"].as_bool() == Some(true) {
-                            let _ = out.send(SttOut::Final { key, text });
+                            let span = s["begin_time"].as_u64().zip(s["end_time"].as_u64()).filter(|(b, e)| e > b);
+                            let _ = out.send(SttOut::Final { key, text, span });
                         } else if !text.is_empty() {
                             let _ = out.send(SttOut::Partial { key, text });
                         }

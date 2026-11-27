@@ -13,6 +13,7 @@ use crate::history::Recorder;
 use crate::session::{Session, SessionState};
 use crate::settings::Settings;
 use crate::shortcuts::Action;
+use crate::summary::SummaryHub;
 use crate::tray::TrayHandles;
 
 /// 窗口等界面状态（后端维护，不放进用户设置，避免设置窗口保存时覆盖）
@@ -54,10 +55,13 @@ pub struct AppState {
     pub hotkeys: Mutex<HashMap<u32, Action>>,
     pub hotkey_errors: Mutex<Vec<String>>,
     pub history: Recorder,
+    /// 声纹模型（区分说话人），找不到时为 None
+    pub speaker_model: Option<PathBuf>,
+    pub summary: SummaryHub,
 }
 
 impl AppState {
-    pub fn new(config_dir: PathBuf) -> Self {
+    pub fn new(config_dir: PathBuf, speaker_model: Option<PathBuf>) -> Self {
         let settings_path = config_dir.join("settings.json");
         let ui_path = config_dir.join("ui-state.json");
         let http = reqwest::Client::builder()
@@ -77,6 +81,8 @@ impl AppState {
             hotkeys: Mutex::new(HashMap::new()),
             hotkey_errors: Mutex::new(Vec::new()),
             history: Recorder::new(config_dir.join("history")),
+            speaker_model,
+            summary: SummaryHub::default(),
         }
     }
 

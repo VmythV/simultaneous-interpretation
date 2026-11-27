@@ -4,7 +4,8 @@ import { api, formatHotkey } from "../../lib/ipc";
 import { cx } from "../../components/ui";
 import { IconCursorOff, IconPin, IconX } from "../../components/icons";
 import { syncSettingsAcrossWindows, useSettings } from "../../store/settings";
-import { initSessionListeners, isMeeting, useSession, type Item } from "../../store/session";
+import { initSessionListeners, useSession, type Item } from "../../store/session";
+import { speakerLabeler } from "../../lib/speakers";
 
 const SHADOW = { textShadow: "0 1px 3px rgba(0,0,0,.55)" };
 
@@ -36,7 +37,8 @@ export function SubtitleWindow() {
   const cfg = settings.subtitle;
   const show = settings.translate.enabled ? cfg.show : "original";
   const recent = items.filter((i) => i.text).slice(-Math.max(1, cfg.lines));
-  const meeting = isMeeting(items);
+  const names = useSession((s) => s.speakerNames);
+  const label = speakerLabeler(items, names);
 
   return (
     <div
@@ -49,7 +51,10 @@ export function SubtitleWindow() {
           {state === "running" ? "正在听…" : "听译字幕：点「开始」后，译文会显示在这里"}
         </p>
       ) : (
-        recent.map((it) => <Line key={it.id} item={it} show={show} size={cfg.fontSize} meeting={meeting} />)
+        recent.map((it) => {
+          const t = label(it);
+          return <Line key={it.id} item={it} show={show} size={cfg.fontSize} who={t ? `${t.label}：` : ""} />;
+        })
       )}
 
       {/* 鼠标放上去时显示：置顶开关、隐藏。鼠标穿透开关不放在这里，避免拖动时误点后字幕再也点不动 */}
@@ -76,9 +81,8 @@ export function SubtitleWindow() {
   );
 }
 
-function Line({ item, show, size, meeting }: { item: Item; show: "both" | "translation" | "original"; size: number; meeting: boolean }) {
+function Line({ item, show, size, who }: { item: Item; show: "both" | "translation" | "original"; size: number; who: string }) {
   const small = Math.max(12, Math.round(size * 0.62));
-  const who = meeting ? (item.channel === "mic" ? "我：" : "对方：") : "";
   const original = (big: boolean) => (
     <p
       data-tauri-drag-region

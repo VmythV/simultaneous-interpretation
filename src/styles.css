@@ -37,6 +37,21 @@
   --ok: #23955f;
   --ok-soft: #e8f6ee;
   --rec: #ef4444;
+  /* 说话人标签：0 是「我」，1–6 其他人 */
+  --spk0-bg: #ebf0ff;
+  --spk0-fg: #3d63f5;
+  --spk1-bg: #eceef2;
+  --spk1-fg: #555b66;
+  --spk2-bg: #e2f4ef;
+  --spk2-fg: #0d7461;
+  --spk3-bg: #fcf0d9;
+  --spk3-fg: #8f5500;
+  --spk4-bg: #eeeafd;
+  --spk4-fg: #5a40c2;
+  --spk5-bg: #fce7ee;
+  --spk5-fg: #ad2357;
+  --spk6-bg: #e4f3e7;
+  --spk6-fg: #1d7232;
   color-scheme: light;
 }
 
@@ -58,6 +73,20 @@
     --ok: #4cc38a;
     --ok-soft: #1b3326;
     --rec: #ff5a5a;
+    --spk0-bg: #222b47;
+    --spk0-fg: #8ea6ff;
+    --spk1-bg: #2b2e34;
+    --spk1-fg: #b3b9c4;
+    --spk2-bg: #16332c;
+    --spk2-fg: #5fd0b4;
+    --spk3-bg: #392c14;
+    --spk3-fg: #f0bb5c;
+    --spk4-bg: #2a2547;
+    --spk4-fg: #b3a4ff;
+    --spk5-bg: #3c1f2b;
+    --spk5-fg: #ff8fb4;
+    --spk6-bg: #193121;
+    --spk6-fg: #6fd389;
     color-scheme: dark;
   }
 }
@@ -165,3 +194,79 @@ button {
   border-radius: 8px;
   border: 3px solid var(--bg);
 }
+
+/* 应用内思维导图（与 src/report/theme.css 的配色一致） */
+.mindmap-host {
+  --c1: #257de0;
+  --c2: #f47230;
+  --c3: #00b894;
+  --c4: #f2a600;
+  --c5: #ee7fac;
+  --c6: #008a17;
+  --c7: #6a4ce2;
+  --c8: #ec4647;
+}
+@media (prefers-color-scheme: dark) {
+  .mindmap-host {
+    --c1: #338ced;
+    --c2: #e76624;
+    --c3: #00a888;
+    --c4: #d28e05;
+    --c5: #e24d8b;
+    --c6: #0aac23;
+    --c7: #9887ef;
+    --c8: #eb6263;
+  }
+}
+.mindmap-host svg {
+  display: block;
+  overflow: visible;
+}
+.mindmap-host text {
+  font-family: inherit;
+}
+.mindmap-host .mm-link {
+  fill: none;
+  stroke: var(--b);
+  stroke-linecap: round;
+}
+.mindmap-host .mm-box {
+  fill: var(--b);
+  fill-opacity: 0.13;
+  stroke: var(--b);
+  stroke-width: 1.5;
+}
+.mindmap-host .mm-root {
+  fill: var(--accent);
+}
+.mindmap-host .mm-t0 {
+  fill: #fff;
+  font-weight: 700;
+}
+.mindmap-host .mm-t1,
+.mindmap-host .mm-t2 {
+  fill: var(--fg);
+}
+.mindmap-host .mm-t1 {
+  font-weight: 600;
+}
+.mindmap-host .mm-t3 {
+  fill: var(--fg-2);
+}
+.mindmap-host .mm-hit {
+  fill: transparent;
+}
+.mindmap-host .mm-node {
+  cursor: pointer;
+}
+.mindmap-host .mm-node:hover .mm-box {
+  fill-opacity: 0.22;
+}
+.mindmap-host .mm-fold circle {
+  fill: var(--b);
+}
+.mindmap-host .mm-fold text {
+  fill: #fff;
+  font-weight: 600;
+}
+

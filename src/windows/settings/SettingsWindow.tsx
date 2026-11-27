@@ -6,6 +6,7 @@ import { LlmForm } from "../../forms/LlmForm";
 import { SttForm } from "../../forms/SttForm";
 import { HotkeysForm } from "../../forms/HotkeysForm";
 import { SubtitleForm } from "../../forms/SubtitleForm";
+import { SummaryForm } from "../../forms/SummaryForm";
 import { api, events, type SettingsTab, type UiState } from "../../lib/ipc";
 import { syncSettingsAcrossWindows, useSettings } from "../../store/settings";
 
@@ -13,6 +14,7 @@ const TABS: { id: SettingsTab; label: string; title: string; desc: string }[] = 
   { id: "general", label: "通用", title: "通用", desc: "听什么、译成什么，以及断句方式。" },
   { id: "stt", label: "语音识别", title: "语音识别", desc: "把声音转成文字的服务。" },
   { id: "translate", label: "翻译", title: "翻译", desc: "把文字翻译成目标语言的大模型服务（兼容 OpenAI 协议）。" },
+  { id: "summary", label: "总结", title: "总结", desc: "进行中提炼要点，结束后生成思维导图和图文报告。" },
   { id: "subtitle", label: "悬浮字幕", title: "悬浮字幕", desc: "显示在所有窗口上面的字幕条，适合看视频、开会时使用。" },
   { id: "hotkeys", label: "快捷键", title: "快捷键", desc: "全局快捷键，在任何软件里都有效。" },
 ];
@@ -94,6 +96,7 @@ export function SettingsWindow({ initialTab }: { initialTab: SettingsTab }) {
           {tab === "subtitle" && <SubtitleForm draft={settings} onChange={onChange} ui={ui} />}
           {tab === "hotkeys" && <HotkeysForm draft={settings} onChange={onChange} />}
           {tab === "stt" && <SttForm draft={settings} onChange={onChange} presets={presets} />}
+          {tab === "summary" && <SummaryForm draft={settings} onChange={onChange} presets={presets} />}
           {tab === "translate" && (
             <div className="flex flex-col gap-6">
               <Switch

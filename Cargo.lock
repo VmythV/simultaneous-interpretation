@@ -4542,11 +4542,13 @@ name = "tingyi-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "cpal",
  "futures-util",
  "hound",
  "ndarray",
  "ort",
+ "realfft",
  "reqwest",
  "rubato",
  "serde",

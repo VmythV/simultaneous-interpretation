@@ -8,12 +8,22 @@ import { IdleView } from "./IdleView";
 import { Notices } from "./Notices";
 import { TopBar } from "./TopBar";
 import { BottomBar, Transcript } from "./Transcript";
+import { SummaryBar } from "./SummaryBar";
+import { SummaryPanel } from "./SummaryPanel";
+import { setPanelOpen } from "./panel";
 
 export function MainWindow() {
   const settings = useSettings((s) => s.settings);
   const presets = useSettings((s) => s.presets);
   const hasItems = useSession((s) => s.items.length > 0);
   const state = useSession((s) => s.state);
+  const panelOpen = useSession((s) => s.panelOpen);
+  const live = useSettings((s) => s.settings?.summary.live ?? false);
+
+  // 开着实时总结时，开始后自动展开右侧面板（这次会话里手动收起过就不再自动展开）
+  useEffect(() => {
+    if (state === "running" && live && !useSession.getState().panelOpen) void setPanelOpen(true, true);
+  }, [state, live]);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,7 +63,17 @@ export function MainWindow() {
     <div className="flex h-full flex-col bg-bg">
       <TopBar minimal={showIdle} />
       <Notices />
-      {showIdle ? <IdleView /> : <Transcript />}
+      {showIdle ? (
+        <IdleView />
+      ) : (
+        <div className="flex min-h-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <Transcript />
+          </div>
+          {panelOpen && live && <SummaryPanel onClose={() => void setPanelOpen(false)} />}
+        </div>
+      )}
+      {!showIdle && <SummaryBar />}
       {!showIdle && <BottomBar />}
     </div>
   );

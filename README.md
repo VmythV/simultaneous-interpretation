@@ -20,6 +20,8 @@
   - **语音识别（STT）**：支持阿里云百炼实时流式识别（静音自动停推不计费），以及硅基流动、OpenAI 或任意兼容 `/v1/audio/transcriptions` 的分段识别服务。
   - **AI 翻译（LLM）**：支持阿里云百炼、DeepSeek、OpenAI、Ollama 本地模型及任意兼容 `/v1/chat/completions` 的大模型接口，自动携带上下文保证术语与人称前后一致。
 - **菜单栏常驻与全局快捷键**：关闭主窗口后自动驻留系统菜单栏；支持全局快捷键一键启停、开关字幕与切换鼠标穿透。
+- **区分不同说话人**：用本机声纹模型（3D-Speaker CAM++，不联网、不收费）判断每句话是谁说的；会议模式下区分「对方」里的不同的人，点标签即可改名，人数分错时可在历史记录里指定人数重新区分。
+- **智能总结与图文报告**：进行中每隔几分钟提炼要点、待办和实时思维导图；结束后先出思维导图，再在后台并行生成排版精美的单文件 HTML 报告（总览、关键数据、话题时间轴、讨论热度、发言占比、分章节详述、决定与风险，最后是待办清单），可导出 HTML / Markdown / 思维导图 SVG。边听边整理，3 小时的会议停止后约 20 秒开始出思维导图、约 2 分钟出完整报告。
 - **本地历史与多格式导出**：会话记录可选保存在本地，支持随时回看并导出为 **TXT**、**Markdown** 或带时间轴的 **SRT 字幕文件**。
 - **隐私优先**：无中间服务端，API Key 仅以 `600` 权限保存在本机配置文件中，音频与文本直连你所配置的服务商（或本机 Ollama）。
 
@@ -91,7 +93,7 @@
 
 - `settings.json`：应用配置与 API Key（文件权限自动设为 `600`，仅当前系统用户可读写）
 - `ui-state.json`：悬浮字幕窗口位置、尺寸及显隐状态
-- `history/`：历史会话记录（JSON 格式，可在设置中关闭保存或一键清空）
+- `history/`：历史会话记录（JSON 格式，可在设置中关闭保存或一键清空）；`<id>.voices` 是区分说话人用的声纹特征（不含录音），`<id>.summary.json` 是总结报告
 
 ---
 
@@ -118,7 +120,7 @@ simultaneous-interpretation/
 │   └── macos-audio-tap/      # Swift 原生辅助程序：Core Audio Process Tap 采集、按 App 过滤、系统 AEC
 ├── src-tauri/                # Tauri 2 后端外壳：配置存储、会话管理、悬浮字幕窗、托盘菜单、全局快捷键
 ├── src/                      # React 19 + TypeScript + Tailwind CSS v4 + Zustand 前端界面
-├── resources/                # 嵌入式 Silero VAD ONNX 模型资源
+├── resources/                # Silero VAD 模型（编译时嵌入）、声纹模型（scripts/fetch-models.sh 下载，打包为资源文件）
 ├── scripts/                  # 构建脚本、本地签名证书生成与开发态 App 包装脚本
 └── docs/                     # 架构方案与各阶段实测记录
 ```
@@ -128,6 +130,7 @@ simultaneous-interpretation/
 - [M0 技术验证与真实延迟实测 (docs/M0.md)](docs/M0.md)
 - [M2 会议模式、悬浮字幕与抢先翻译对比记录 (docs/M2.md)](docs/M2.md)
 - [M3 指定 App 声音采集与系统级回声消除记录 (docs/M3.md)](docs/M3.md)
+- [区分说话人与智能总结的方案和实测 (docs/SUMMARY.md)](docs/SUMMARY.md)
 
 ---
 
@@ -148,7 +151,8 @@ npm install
 # 2.（可选）创建本地代码签名证书，避免每次重新编译打包后 macOS 重复弹窗索要录音权限
 npm run signing-cert
 
-# 3. 编译 Swift 辅助程序并构建 .app 与 .dmg 安装包
+# 3. 下载声纹模型、编译 Swift 辅助程序并构建 .app 与 .dmg 安装包
+#    （声纹模型约 28MB，不在仓库里，构建脚本会自动从 hf-mirror 下载；也可以单独运行 npm run models）
 npm run app:build
 ```
 
@@ -162,6 +166,10 @@ npm run app:build
 npm run app:dev      # 启动 Tauri 开发模式（前端热更新）
 cargo test           # 运行核心库单元与集成测试（含百炼 WebSocket 模拟服务与流水线测试）
 npm run typecheck    # 前端 TypeScript 类型检查
+npm run report:sample  # 用样例数据生成报告样张 docs/report-sample.html
+# 区分说话人、总结的命令行验证（见 docs/SUMMARY.md 第 12 节）
+cargo run --release -p tingyi-cli -- diarize <16kHz.wav> --rttm <标准答案.rttm>
+cargo run --release -p tingyi-cli -- summarize <历史记录.json> --live
 ```
 
 > **开发模式权限说明**：在终端直接执行 `npm run app:dev` 时，macOS 会将权限主体归属到终端应用（大多数终端不包含 `NSAudioCaptureUsageDescription` 声明），因此无法直接抓取「电脑声音」。如需在开发阶段调试系统声音采集，可使用打包后的 `.app`，或使用 `scripts/make-dev-app.sh` 与 `scripts/run-dev-app.sh` 以独立开发版 App 身份运行（详见 [docs/M0.md](docs/M0.md)）。

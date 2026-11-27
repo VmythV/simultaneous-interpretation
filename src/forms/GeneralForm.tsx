@@ -64,6 +64,13 @@ export function GeneralForm({ draft, onChange, presets }: { draft: Settings; onC
         hint="会议模式下用 macOS 自带的回声消除采集麦克风，外放时对方的声音不会被当成你说的。注意：开启后系统会把其他软件的音量压低约 8 分贝（macOS 的固定行为，无法关闭），并且固定使用系统默认麦克风。戴耳机时可以关掉"
       />
 
+      <Switch
+        checked={draft.speakers.enabled}
+        onChange={(enabled) => onChange({ ...draft, speakers: { enabled } })}
+        label="区分不同说话人"
+        hint="用本机的声纹模型判断每句话是谁说的，不联网、不额外收费。会议模式下区分「对方」里的不同的人；只听麦克风或电脑声音时区分所有人。点说话人标签可以改名"
+      />
+
       <div className="flex flex-col gap-3">
         <Switch
           checked={draft.history.save}

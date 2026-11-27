@@ -9,9 +9,11 @@
     "typecheck": "tsc --noEmit",
     "sidecar": "scripts/build-audio-tap.sh",
     "tauri": "tauri",
-    "app:dev": "scripts/build-audio-tap.sh && tauri dev",
+    "app:dev": "scripts/fetch-models.sh && scripts/build-audio-tap.sh && tauri dev",
     "app:build": "scripts/build-app.sh",
-    "signing-cert": "scripts/create-signing-cert.sh"
+    "signing-cert": "scripts/create-signing-cert.sh",
+    "report:sample": "node scripts/report-sample.mjs",
+    "models": "scripts/fetch-models.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",

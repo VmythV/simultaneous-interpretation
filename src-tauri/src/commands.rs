@@ -8,6 +8,8 @@ use tingyi_core::audio::mic::InputDeviceInfo;
 use tingyi_core::pipeline::PipelineEvent;
 use tingyi_core::translate::{TranslateRequest, lang, openai_chat};
 
+use std::collections::BTreeMap;
+
 use crate::history::{self, Entry, Format, Record, Summary};
 use crate::presets::{self, Presets};
 use crate::session::{self, SessionState};
@@ -192,6 +194,16 @@ pub async fn test_translate(state: State<'_, AppState>, settings: Settings) -> C
     Ok(TestResult { text, ms: t0.elapsed().as_millis() as u64 })
 }
 
+/// 测试总结用的大模型（使用传入的、尚未保存的设置）
+#[tauri::command]
+pub async fn test_summary(state: State<'_, AppState>, settings: Settings) -> CmdResult<TestResult> {
+    let cfg = settings.summary_config()?;
+    let chat = tingyi_core::llm::Chat { system: "你是助手。", user: "用一句话（不超过 15 个字）介绍你自己。", temperature: 0.3, max_tokens: Some(60), json: false };
+    let t0 = Instant::now();
+    let text = tingyi_core::llm::chat(&state.http, &cfg.llm, &chat, None).await.map_err(|e| e.to_string())?;
+    Ok(TestResult { text: format!("{}：{text}", cfg.llm.model), ms: t0.elapsed().as_millis() as u64 })
+}
+
 /// 重新翻译一句（翻译失败后的"重试"），结果通过 pipeline 事件返回
 #[tauri::command]
 pub async fn retranslate(app: AppHandle, state: State<'_, AppState>, utt_id: u64, text: String) -> CmdResult<()> {
@@ -342,15 +354,141 @@ async fn save_with_dialog(app: &AppHandle, file_name: &str, format: Format, cont
 #[tauri::command]
 pub async fn export_history(app: AppHandle, state: State<'_, AppState>, id: String, format: Format, title: String) -> CmdResult<Option<String>> {
     let record = state.history.get(&id).map_err(|e| e.to_string())?;
-    let content = history::render(&title, &record.entries, format);
+    let content = history::render(&title, &record.entries, &record.speaker_names, format);
     save_with_dialog(&app, &title, format, content).await
 }
 
 /// 导出主窗口当前显示的内容
 #[tauri::command]
-pub async fn export_entries(app: AppHandle, entries: Vec<Entry>, format: Format, title: String) -> CmdResult<Option<String>> {
-    let content = history::render(&title, &entries, format);
+pub async fn export_entries(
+    app: AppHandle,
+    entries: Vec<Entry>,
+    speaker_names: BTreeMap<String, String>,
+    format: Format,
+    title: String,
+) -> CmdResult<Option<String>> {
+    let content = history::render(&title, &entries, &speaker_names, format);
     save_with_dialog(&app, &title, format, content).await
+}
+
+// ───────────── 总结 ─────────────
+
+#[tauri::command]
+pub fn get_summary(app: AppHandle, state: State<'_, AppState>, id: String) -> Option<tingyi_core::summary::SummaryState> {
+    state.summary.get(&app, &id)
+}
+
+/// 生成 / 重新生成报告。mode：missing（只补没完成的）| report（复用片段笔记）| full（全部重来）
+#[tauri::command]
+pub fn generate_summary(app: AppHandle, state: State<'_, AppState>, id: String, mode: tingyi_core::summary::Regenerate) -> CmdResult<()> {
+    state.summary.generate(&app, &id, mode)
+}
+
+#[tauri::command]
+pub fn cancel_summary(state: State<'_, AppState>, id: String) {
+    state.summary.cancel(&id);
+}
+
+#[tauri::command]
+pub fn summarize_now(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    state.summary.summarize_now(&app)
+}
+
+/// 进行中（或最近一次）的记录 id
+#[tauri::command]
+pub fn current_record_id(state: State<'_, AppState>) -> Option<String> {
+    state.summary.live_id().or_else(|| state.history.current_info().map(|(id, _)| id))
+}
+
+/// 打开（或聚焦）总结报告窗口
+#[tauri::command]
+pub async fn open_report(app: AppHandle, id: String) -> CmdResult<()> {
+    if !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("无效的记录编号".into());
+    }
+    if let Some(win) = app.get_webview_window("report") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = win.emit("report-open", &id);
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(&app, "report", WebviewUrl::App(format!("index.html#/report/{id}").into()))
+        .title("总结报告")
+        .inner_size(1120.0, 820.0)
+        .min_inner_size(720.0, 520.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 弹出保存对话框，把文本写入文件（报告 HTML / Markdown、思维导图 SVG）。返回路径；取消时返回 None
+#[tauri::command]
+pub async fn save_text_file(app: AppHandle, name: String, ext: String, filter: String, content: String) -> CmdResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    if !["html", "md", "svg", "txt"].contains(&ext.as_str()) {
+        return Err("不支持的文件类型".into());
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let name: String = name.chars().map(|c| if "/\\:".contains(c) { '-' } else { c }).collect();
+    app.dialog()
+        .file()
+        .set_title("导出")
+        .set_file_name(format!("{name}.{ext}"))
+        .add_filter(&filter, &[ext.as_str()])
+        .save_file(move |p| {
+            let _ = tx.send(p);
+        });
+    let Some(path) = rx.await.map_err(|e| e.to_string())? else { return Ok(None) };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, content).map_err(|e| format!("写入文件失败：{e}"))?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// 用默认浏览器打开报告（写到缓存目录的临时文件）
+#[tauri::command]
+pub fn open_in_browser(app: AppHandle, id: String, content: String) -> CmdResult<()> {
+    if !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("无效的记录编号".into());
+    }
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("reports");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{id}.html"));
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    std::process::Command::new("open").arg(&path).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ───────────── 说话人 ─────────────
+
+/// 本次（或最近一次）会话的说话人名字
+#[tauri::command]
+pub fn get_speaker_names(state: State<'_, AppState>) -> BTreeMap<String, String> {
+    state.history.speaker_names()
+}
+
+/// 给本次会话的说话人改名（name 为空表示恢复默认），通知所有窗口
+#[tauri::command]
+pub fn set_speaker_name(app: AppHandle, state: State<'_, AppState>, key: String, name: String) -> BTreeMap<String, String> {
+    let names = state.history.set_speaker_name(&key, &name);
+    let _ = app.emit("speaker-names", &names);
+    names
+}
+
+/// 给历史记录里的说话人改名
+#[tauri::command]
+pub fn rename_history_speaker(app: AppHandle, state: State<'_, AppState>, id: String, key: String, name: String) -> CmdResult<Record> {
+    let r = state.history.rename_speaker(&id, &key, &name).map_err(|e| e.to_string())?;
+    let _ = app.emit("history-changed", ());
+    Ok(r)
+}
+
+/// 用保存的声纹重新区分历史记录的说话人。speakers：指定人数，空为自动
+#[tauri::command]
+pub async fn rediarize_history(app: AppHandle, state: State<'_, AppState>, id: String, speakers: Option<usize>) -> CmdResult<Record> {
+    let r = state.history.rediarize(&id, speakers).map_err(|e| e.to_string())?;
+    let _ = app.emit("history-changed", ());
+    Ok(r)
 }
 
 /// 在访达中显示文件

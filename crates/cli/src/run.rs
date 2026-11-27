@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use tingyi_core::audio::{CaptureMsg, Channel};
 use tingyi_core::pipeline::{Pipeline, PipelineConfig, PipelineEvent};
+use tingyi_core::speaker::hub::SpeakerSettings;
 use tingyi_core::stt::aliyun::AliyunStream;
 use tingyi_core::stt::{SttOut, SttProviderKind, clean_text};
 use tingyi_core::translate::{TranslateRequest, lang, openai_chat};
@@ -133,6 +134,7 @@ pub async fn run(
     file: Option<PathBuf>,
     silence_ms: u32,
     speculative: bool,
+    diarize: bool,
 ) -> Result<()> {
     let stt = config::stt()?;
     let translate = if no_translate { None } else { Some(config::translate()?) };
@@ -142,7 +144,16 @@ pub async fn run(
         stt.model,
         translate.as_ref().map(|t| format!("{} → {}（原文是 {} 时译为 {}）", t.llm.model, t.target_lang, t.target_lang, t.fallback_lang)).unwrap_or("关闭".into())
     );
-    let cfg = PipelineConfig { vad: VadConfig { min_silence_ms: silence_ms, ..Default::default() }, stt, translate, speculative };
+    // 区分说话人：会议模式只区分电脑声音那一路；回放文件时文件按"电脑声音"处理
+    let speakers = diarize.then(|| SpeakerSettings {
+        model: PathBuf::from("resources").join(tingyi_core::speaker::MODEL_FILE),
+        channels: match (source, file.is_some()) {
+            (_, true) | (Source::System | Source::Both, _) => vec![Channel::System],
+            (Source::Mic, false) => vec![Channel::Mic],
+        },
+        diarizer: Default::default(),
+    });
+    let cfg = PipelineConfig { vad: VadConfig { min_silence_ms: silence_ms, ..Default::default() }, stt, translate, speculative, speakers };
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
     let pipeline = Pipeline::start(cfg, ev_tx)?;
     let mut captures = Vec::new();
@@ -162,7 +173,7 @@ pub async fn run(
     let mut last_partial: HashMap<u64, String> = HashMap::new();
     let mut stopping = false;
     let mut shutdown = Some(pipeline);
-    let mut shutdown_task: Option<tokio::task::JoinHandle<()>> = None;
+    let mut shutdown_task: Option<tokio::task::JoinHandle<Option<tingyi_core::speaker::hub::SpeakerData>>> = None;
 
     loop {
         let sleep_until = deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
@@ -231,5 +242,16 @@ fn print_event(ev: &PipelineEvent, channel_of: &mut HashMap<u64, Channel>, last_
             );
         }
         PipelineEvent::TrError { utt_id, message } => println!("{RED}#{utt_id} 翻译失败：{message}{RESET}"),
+        PipelineEvent::Speaker { channel, utt_id, speaker } => println!("{DIM}{} #{utt_id} 说话人 {}{RESET}", tag(*channel), speaker + 1),
+        PipelineEvent::SpeakersFinal { labels } => {
+            let mut by: std::collections::BTreeMap<(String, u32), Vec<u64>> = Default::default();
+            for l in labels {
+                by.entry((l.channel.label().to_string(), l.speaker)).or_default().push(l.utt_id);
+            }
+            println!("{BOLD}会后重新归类：{RESET}");
+            for ((ch, s), ids) in by {
+                println!("  [{ch}] 说话人 {}：{}", s + 1, ids.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" "));
+            }
+        }
     }
 }

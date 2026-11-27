@@ -11,6 +11,7 @@ serde_json.workspace = true
 tokio.workspace = true
 cpal = "0.18"
 rubato = "5"
+realfft = "3"
 ort = { version = "=2.0.0-rc.15", features = ["ndarray"] }
 ndarray = "0.17"
 hound = "3.5"
@@ -19,3 +20,4 @@ tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "stream", "multipart"] }
 uuid = { version = "1", features = ["v4"] }
 whatlang = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
