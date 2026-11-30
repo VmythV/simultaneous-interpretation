@@ -7,7 +7,9 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use tingyi_core::speaker::SpeakerEmbedder;
 use tingyi_core::speaker::cluster::dot;
+use tingyi_core::speaker::Window;
 use tingyi_core::speaker::diarizer::{ChannelDiarizer, DiarizerConfig};
+use tingyi_core::speaker::hub::SpeakerData;
 use tingyi_core::speaker::fbank::Fbank;
 use tingyi_core::vad::{Segmenter, VadConfig, VadEvent};
 use tingyi_core::wav;
@@ -121,7 +123,7 @@ pub fn diarize_file(model: &Path, file: &Path, rttm: Option<&Path>, join: f32, t
     let t = Instant::now();
     let mut fin = ChannelDiarizer::new(DiarizerConfig { join, threshold });
     std::mem::swap(&mut fin, &mut diar);
-    fin.finalize(speakers);
+    fin.finalize(speakers, false);
     let cluster_ms = t.elapsed().as_secs_f64() * 1000.0;
     let rttm = rttm.map(read_rttm).transpose()?;
     println!("  时间段             实时（每格 0.75 秒）  /  会后");
@@ -178,4 +180,60 @@ fn diar_label_online(rows: &[String], segs: &[(u64, u64)], t: u64) -> Option<usi
     let i = segs.iter().position(|(s, e)| t >= *s && t < *e)?;
     let c = rows[i].chars().nth(((t - segs[i].0) / 750) as usize)?;
     c.to_digit(36).map(|d| d as usize - 1)
+}
+
+/// 用历史记录保存的声纹（.voices，不含录音）重新归类：模拟进行中的归类过程（每次统一归类后的人数），
+/// 再统一归类，打印每个人的句数。用来在真实会议数据上检查效果
+pub fn relabel_voices(file: &Path, speakers: Option<usize>, record: Option<&Path>, out: Option<&Path>) -> Result<()> {
+    let data = SpeakerData::read(file)?;
+    for (channel, wins) in data.windows() {
+        let mut d = ChannelDiarizer::new(DiarizerConfig::default());
+        let t = Instant::now();
+        let mut i = 0;
+        let mut timeline = Vec::new();
+        while i < wins.len() {
+            let seg = wins[i].seg;
+            let mut j = i;
+            let mut ws = Vec::new();
+            while j < wins.len() && wins[j].seg == seg {
+                ws.push(Window { start_ms: wins[j].start_ms, end_ms: wins[j].end_ms, emb: wins[j].emb.clone() });
+                j += 1;
+            }
+            if d.push_segment(seg, ws, wins[i].speech_ms) {
+                timeline.push(format!("{}:{:02} {}人", wins[j - 1].end_ms / 60_000, wins[j - 1].end_ms / 1000 % 60, d.speaker_count()));
+            }
+            i = j;
+        }
+        let live_ms = t.elapsed().as_secs_f64() * 1000.0;
+        println!("[{}] {} 个窗口；进行中统一归类 {} 次，共 {:.0}ms", channel.label(), wins.len(), timeline.len(), live_ms);
+        println!("  进行中人数变化：{}", timeline.join(" → "));
+        let t = Instant::now();
+        d.finalize(speakers, true);
+        println!("  结束后：{} 人（{:.0}ms）", d.speaker_count(), t.elapsed().as_secs_f64() * 1000.0);
+    }
+    let labels = data.relabel(speakers);
+    let mut by: std::collections::BTreeMap<(String, u32), usize> = Default::default();
+    for (c, _, s) in &labels {
+        *by.entry((c.label().to_string(), *s)).or_default() += 1;
+    }
+    println!("历史记录「重新区分」：{} 人", by.len());
+    for ((c, s), n) in by {
+        println!("  [{c}] 说话人 {}：{n} 句", s + 1);
+    }
+    // 把新的说话人写进记录的副本（之后可以用 summarize 生成报告）
+    if let (Some(record), Some(out)) = (record, out) {
+        let mut rec: serde_json::Value = serde_json::from_slice(&std::fs::read(record)?)?;
+        let map: HashMap<u64, u32> = labels.iter().map(|(_, u, s)| (*u, *s)).collect();
+        if let Some(entries) = rec["entries"].as_array_mut() {
+            for e in entries {
+                if let Some(s) = e["id"].as_u64().and_then(|id| map.get(&id)) {
+                    e["speaker"] = (*s).into();
+                }
+            }
+        }
+        rec["speakerNames"] = serde_json::json!({});
+        std::fs::write(out, serde_json::to_vec_pretty(&rec)?)?;
+        println!("已写入 {}", out.display());
+    }
+    Ok(())
 }

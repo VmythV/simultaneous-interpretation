@@ -14,6 +14,8 @@ rubato = "5"
 realfft = "3"
 ort = { version = "=2.0.0-rc.15", features = ["ndarray"] }
 ndarray = "0.17"
+# 说话人谱聚类的特征分解
+nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 hound = "3.5"
 futures-util = "0.3"
 tokio-tungstenite = { version = "0.30", features = ["native-tls"] }

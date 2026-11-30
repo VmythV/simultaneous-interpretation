@@ -1,6 +1,6 @@
 // 设置：加载、修改（自动保存）、跨窗口同步
 import { create } from "zustand";
-import { api, errorText, events, type Presets, type Settings } from "../lib/ipc";
+import { api, errorText, events, type Mode, type Presets, type Settings } from "../lib/ipc";
 
 interface SettingsStore {
   settings: Settings | null;
@@ -76,4 +76,34 @@ export function syncSettingsAcrossWindows() {
 export function withTarget(s: Settings, targetLang: string): Settings {
   const fallbackLang = s.fallbackLang === targetLang ? (targetLang === "zh" ? "en" : "zh") : s.fallbackLang;
   return { ...s, targetLang, fallbackLang };
+}
+
+/** 这个模式要不要翻译 */
+export function translates(mode: Mode): boolean {
+  return mode === "translate" || mode === "both";
+}
+
+/** 这个模式要不要总结 */
+export function summarizes(mode: Mode): boolean {
+  return mode === "summary" || mode === "both";
+}
+
+/** 这次会话有没有实时总结面板 */
+export function liveSummary(s: Settings): boolean {
+  return summarizes(s.mode) && s.summary.live;
+}
+
+/** 开始页 / 顶栏上语言这一行的名字：翻译时是译成什么，只总结时是报告用什么语言写；只转文字时不显示 */
+export function langLabel(mode: Mode): string | null {
+  if (mode === "transcribe") return null;
+  return mode === "summary" ? "总结语言" : "译成";
+}
+
+/** 语言这一行显示的语言：只总结且设置里单独指定了报告语言时是报告语言，否则是「译成」 */
+export function shownLang(s: Settings): string {
+  return s.mode === "summary" && s.summary.language ? s.summary.language : s.targetLang;
+}
+
+export function withShownLang(s: Settings, lang: string): Settings {
+  return s.mode === "summary" && s.summary.language ? { ...s, summary: { ...s.summary, language: lang } } : withTarget(s, lang);
 }

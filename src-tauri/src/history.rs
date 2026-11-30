@@ -205,13 +205,15 @@ impl Recorder {
                     c.pending_speakers.insert(*utt_id, *speaker);
                 }
             },
-            PipelineEvent::SpeakersFinal { labels } => {
-                let map: HashMap<u64, u32> = labels.iter().map(|l| (l.utt_id, l.speaker)).collect();
+            PipelineEvent::Speakers { labels } | PipelineEvent::SpeakersFinal { labels } => {
+                let mut map: HashMap<u64, u32> = labels.iter().map(|l| (l.utt_id, l.speaker)).collect();
                 for e in &mut c.record.entries {
-                    if let Some(s) = map.get(&e.id) {
-                        e.speaker = Some(*s);
+                    if let Some(s) = map.remove(&e.id) {
+                        e.speaker = Some(s);
                     }
                 }
+                // 还没有出现在记录里的句子（识别结果稍后才到）
+                c.pending_speakers.extend(map);
                 c.dirty = true;
             }
             _ => {}

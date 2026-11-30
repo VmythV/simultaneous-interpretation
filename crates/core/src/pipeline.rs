@@ -55,6 +55,8 @@ pub enum PipelineEvent {
     TrError { utt_id: u64, message: String },
     /// 一句话是谁说的（区分说话人时）。speaker 是这一路里的说话人编号（从 0 开始），之后可能被更新
     Speaker { channel: Channel, utt_id: u64, speaker: u32 },
+    /// 进行中统一重新归类后，一批句子的说话人改了
+    Speakers { labels: Vec<SpeakerLabel> },
     /// 停止后统一重新归类的结果，覆盖之前的 Speaker
     SpeakersFinal { labels: Vec<SpeakerLabel> },
 }
@@ -126,8 +128,12 @@ impl Pipeline {
             let (ev1, ev2) = (events.clone(), events.clone());
             Arc::new(SpeakerHub::start(
                 s,
-                move |(channel, utt_id, speaker)| {
-                    let _ = ev1.send(PipelineEvent::Speaker { channel, utt_id, speaker });
+                move |labels: Vec<(Channel, u64, u32)>| {
+                    let ev = match labels.as_slice() {
+                        [(channel, utt_id, speaker)] => PipelineEvent::Speaker { channel: *channel, utt_id: *utt_id, speaker: *speaker },
+                        _ => PipelineEvent::Speakers { labels: labels.into_iter().map(|(channel, utt_id, speaker)| SpeakerLabel { channel, utt_id, speaker }).collect() },
+                    };
+                    let _ = ev1.send(ev);
                 },
                 move |message| {
                     let _ = ev2.send(PipelineEvent::Info { channel: None, message });

@@ -119,6 +119,18 @@ enum Cmd {
         #[arg(long, default_value_t = 500)]
         silence_ms: u32,
     },
+    /// 用历史记录保存的声纹（.voices）重新区分说话人，打印人数
+    Relabel {
+        file: PathBuf,
+        /// 指定人数
+        #[arg(long)]
+        speakers: Option<usize>,
+        /// 对应的历史记录（JSON）：和 --out 一起用，把新的说话人写进记录的副本
+        #[arg(long)]
+        record: Option<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// 对一条历史记录（JSON）生成总结报告，打印各部分的耗时
     Summarize {
         file: PathBuf,
@@ -189,6 +201,7 @@ async fn main() -> Result<()> {
         Cmd::Diarize { file, rttm, model, join, threshold, speakers, silence_ms } => {
             diarize::diarize_file(&model, &file, rttm.as_deref(), join, threshold, speakers, silence_ms)
         }
+        Cmd::Relabel { file, speakers, record, out } => diarize::relabel_voices(&file, speakers, record.as_deref(), out.as_deref()),
         Cmd::Run { source, mic, opts, secs, no_translate, file, silence_ms, speculative, diarize } => {
             run::run(source, mic, opts, secs, no_translate, file, silence_ms, speculative, diarize).await
         }

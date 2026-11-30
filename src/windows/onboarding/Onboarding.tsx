@@ -10,7 +10,7 @@ import { useSettings } from "../../store/settings";
 
 const STEPS = [
   { name: "语音识别", title: "第 1 步：语音识别", desc: "把声音转成文字的服务。推荐阿里云百炼：中文效果好，边说边出字。" },
-  { name: "翻译", title: "第 2 步：翻译", desc: "把识别出的文字翻译成目标语言的大模型服务（兼容 OpenAI 协议）。" },
+  { name: "翻译与总结", title: "第 2 步：翻译与总结", desc: "翻译和总结用的大模型服务（兼容 OpenAI 协议）。" },
   { name: "默认设置", title: "第 3 步：默认设置", desc: "以后打开软件就按这里的设置开始。主界面上也可以随时修改。" },
 ];
 
@@ -20,7 +20,6 @@ function sttReady(d: Settings) {
 
 function llmReady(d: Settings) {
   const t = d.translate;
-  if (!t.enabled) return true;
   const sharing = d.stt.preset === "aliyun" && t.useSttKey && t.preset === "aliyun";
   return !!((sharing ? d.stt.apiKey : t.apiKey) && t.baseUrl && t.model);
 }
@@ -34,6 +33,11 @@ export function Onboarding() {
 
   const canNext = step === 0 ? sttReady(draft) : step === 1 ? llmReady(draft) : true;
   const next = async (d: Settings = draft) => {
+    // 填好了大模型：之前跳过时选成的「只转文字」改回「翻译+总结」
+    if (step === 1 && d.mode === "transcribe") {
+      d = { ...d, mode: "both" };
+      setDraft(d);
+    }
     if (step < 2) {
       await saveNow(d); // 中途退出也不丢已填的内容
       setStep(step + 1);
@@ -42,9 +46,13 @@ export function Onboarding() {
     }
   };
   const skipTranslate = () => {
-    const d = { ...draft, translate: { ...draft.translate, enabled: false } };
+    // 没有大模型服务时只能转文字，之后在设置里填好就能翻译和总结
+    const d: Settings = { ...draft, mode: "transcribe" };
     setDraft(d);
-    void next(d);
+    void (async () => {
+      await saveNow(d);
+      setStep(2);
+    })();
   };
 
   return (
@@ -57,7 +65,7 @@ export function Onboarding() {
               <Logo size={44} />
               <div>
                 <h1 className="text-[20px] font-semibold text-fg">欢迎使用听译</h1>
-                <p className="mt-0.5 text-[13px] text-fg-2">实时语音转文字 + 翻译。先花一分钟配置服务，之后打开就能用。</p>
+                <p className="mt-0.5 text-[13px] text-fg-2">实时语音转文字、翻译和总结。先花一分钟配置服务，之后打开就能用。</p>
               </div>
             </div>
           )}
@@ -65,7 +73,7 @@ export function Onboarding() {
           <h2 className="mt-7 text-[17px] font-semibold text-fg">{STEPS[step].title}</h2>
           <p className="mb-6 mt-1 text-[13px] text-fg-2">{STEPS[step].desc}</p>
           {step === 0 && <SttForm draft={draft} onChange={setDraft} presets={presets} />}
-          {step === 1 && <LlmForm draft={{ ...draft, translate: { ...draft.translate, enabled: true } }} onChange={setDraft} presets={presets} />}
+          {step === 1 && <LlmForm draft={draft} onChange={setDraft} presets={presets} />}
           {step === 2 && <BasicsForm draft={draft} onChange={setDraft} presets={presets} />}
         </div>
       </div>
@@ -78,7 +86,7 @@ export function Onboarding() {
           <div className="flex items-center gap-3">
             {step === 1 && (
               <Button variant="ghost" onClick={skipTranslate}>
-                暂不翻译，只转文字
+                暂不填写，只转文字
               </Button>
             )}
             {!canNext && <span className="text-xs text-fg-3">请先填写 API Key</span>}

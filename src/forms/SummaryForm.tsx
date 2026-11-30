@@ -24,10 +24,16 @@ export function SummaryForm({ draft, onChange, presets }: { draft: Settings; onC
 
   return (
     <div className="flex flex-col gap-6">
-      <Switch checked={s.live} onChange={(live) => set({ live })} label="进行中实时总结" hint={`每隔约 ${s.intervalMin} 分钟提炼一次，在主窗口右侧显示要点、待办和实时思维导图`} />
+      {/* 两项至少开一项：都不要时在开始页选「翻译」或「只转文字」 */}
+      <Switch
+        checked={s.live}
+        onChange={(live) => set(live || s.report ? { live } : { live, report: true })}
+        label="进行中实时总结"
+        hint={`每隔约 ${s.intervalMin} 分钟提炼一次，在主窗口右侧显示要点、待办和实时思维导图`}
+      />
       <Switch
         checked={s.report}
-        onChange={(report) => set({ report })}
+        onChange={(report) => set(report || s.live ? { report } : { report, live: true })}
         label="结束后生成总结报告"
         hint="停止后先出思维导图，再在后台生成图文报告（最后附待办清单），可以导出 HTML。历史记录里也可以随时生成"
       />

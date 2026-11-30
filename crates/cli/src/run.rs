@@ -243,6 +243,7 @@ fn print_event(ev: &PipelineEvent, channel_of: &mut HashMap<u64, Channel>, last_
         }
         PipelineEvent::TrError { utt_id, message } => println!("{RED}#{utt_id} 翻译失败：{message}{RESET}"),
         PipelineEvent::Speaker { channel, utt_id, speaker } => println!("{DIM}{} #{utt_id} 说话人 {}{RESET}", tag(*channel), speaker + 1),
+        PipelineEvent::Speakers { labels } => println!("{DIM}重新归类：{} 句的说话人有变化{RESET}", labels.len()),
         PipelineEvent::SpeakersFinal { labels } => {
             let mut by: std::collections::BTreeMap<(String, u32), Vec<u64>> = Default::default();
             for l in labels {

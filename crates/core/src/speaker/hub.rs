@@ -1,5 +1,6 @@
-//! 一次会话的说话人区分：后台线程按段算窗口声纹并实时归类；每句话识别完成后按它的时间范围投票给出说话人；
-//! 停止时统一重新归类，并返回可保存的声纹数据（历史记录里可以指定人数重新归类）。
+//! 一次会话的说话人区分：后台线程按段算窗口声纹并实时归类（定期统一重新归类，修正之前的标签）；
+//! 每句话识别完成后按它的时间范围投票给出说话人；停止时统一重新归类，并返回可保存的声纹数据
+//!（历史记录里可以指定人数重新归类）。
 
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
@@ -27,7 +28,8 @@ pub struct SpeakerSettings {
 /// 一句话的说话人：(通道, 句子 id, 说话人编号)。编号按通道各自从 0 开始
 pub type Label = (Channel, u64, u32);
 
-type OnLabel = Box<dyn Fn(Label) + Send + Sync>;
+/// 标签有变化的句子（一次统一重新归类可能一起改很多句）
+type OnLabel = Box<dyn Fn(Vec<Label>) + Send + Sync>;
 
 struct Job {
     channel: Channel,
@@ -79,10 +81,16 @@ impl State {
                 changed.push((i, l));
             }
         }
-        for (i, l) in changed {
-            let u = &mut self.utts[i];
-            u.label = Some(l);
-            on_label((u.channel, u.utt_id, l));
+        let labels: Vec<Label> = changed
+            .into_iter()
+            .map(|(i, l)| {
+                let u = &mut self.utts[i];
+                u.label = Some(l);
+                (u.channel, u.utt_id, l)
+            })
+            .collect();
+        if !labels.is_empty() {
+            on_label(labels);
         }
     }
 }
@@ -98,7 +106,7 @@ pub struct SpeakerHub {
 
 impl SpeakerHub {
     /// 启动后台线程（在线程里加载模型；失败时调用 on_info 说明原因，之后不再区分说话人）
-    pub fn start(settings: SpeakerSettings, on_label: impl Fn(Label) + Send + Sync + 'static, on_info: impl Fn(String) + Send + 'static) -> Self {
+    pub fn start(settings: SpeakerSettings, on_label: impl Fn(Vec<Label>) + Send + Sync + 'static, on_info: impl Fn(String) + Send + 'static) -> Self {
         let (tx, rx) = std_mpsc::channel::<Job>();
         let state = Arc::new(Mutex::new(State::default()));
         let on_label: Arc<OnLabel> = Arc::new(Box::new(on_label));
@@ -123,10 +131,14 @@ impl SpeakerHub {
                             Vec::new()
                         }
                     };
-                    let mut s = st.lock().unwrap();
-                    s.diar.entry(job.channel).or_insert_with(|| ChannelDiarizer::new(cfg)).push_segment(job.seg, windows, job.speech_ms);
                     let (ch, seg) = (job.channel, job.seg);
-                    s.relabel(|u| u.channel == ch && u.seg == seg, &cb);
+                    // 统一重新归类要几百毫秒：拿出来在锁外面算，不耽误识别结果的处理
+                    let mut d = st.lock().unwrap().diar.remove(&ch).unwrap_or_else(|| ChannelDiarizer::new(cfg));
+                    let all = d.push_segment(seg, windows, job.speech_ms);
+                    let mut s = st.lock().unwrap();
+                    s.diar.insert(ch, d);
+                    // 重新归类过就检查这一路所有的句子；还没有标签的句子（锁外计算期间识别完成的）也补上
+                    s.relabel(|u| u.channel == ch && (all || u.seg == seg || u.label.is_none()), &cb);
                 }
             })
             .expect("创建声纹线程失败");
@@ -179,7 +191,7 @@ impl SpeakerHub {
             return (Vec::new(), None);
         }
         for d in s.diar.values_mut() {
-            d.finalize(None);
+            d.finalize(None, true);
         }
         let mut labels = Vec::new();
         let mut utts_meta: Vec<SavedUtt> = Vec::new();
@@ -274,14 +286,19 @@ impl SpeakerData {
         Ok(Self { cfg: DiarizerConfig { join: h.join, threshold: h.threshold }, channels, utts: h.utts })
     }
 
-    /// 重新归类（num_speakers：指定每一路的人数，None 为自动），返回每句的说话人
+    /// 各路的窗口声纹（命令行工具模拟进行中的归类用）
+    pub fn windows(&self) -> &[(Channel, Vec<SavedWindow>)] {
+        &self.channels
+    }
+
+    /// 重新归类（num_speakers：指定每一路的人数，None 为自动；按首次出现重新编号），返回每句的说话人
     pub fn relabel(&self, num_speakers: Option<usize>) -> Vec<Label> {
         let diars: HashMap<Channel, ChannelDiarizer> = self
             .channels
             .iter()
             .map(|(c, ws)| {
                 let mut d = ChannelDiarizer::from_saved(self.cfg, ws.clone());
-                d.finalize(num_speakers);
+                d.finalize(num_speakers, false);
                 (*c, d)
             })
             .collect();

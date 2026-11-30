@@ -1,8 +1,8 @@
-// 主窗口顶栏：状态、听什么、译成什么、音量、开始/停止、字幕、历史、设置
-import { api, formatHotkey, type Channel, type Source } from "../../lib/ipc";
-import { Button, IconButton, LangSelect, SOURCE_LABEL, Select, Spinner, cx } from "../../components/ui";
+// 主窗口顶栏：状态、做什么、听什么、译成什么、音量、开始/停止、字幕、历史、设置
+import { api, formatHotkey, type Channel, type Mode, type Source } from "../../lib/ipc";
+import { Button, IconButton, LangSelect, MODE_LABEL, SOURCE_LABEL, Select, Spinner, cx } from "../../components/ui";
 import { IconGear, IconHistory, IconSpark, IconStop, IconSubtitle } from "../../components/icons";
-import { useSettings, withTarget } from "../../store/settings";
+import { langLabel, liveSummary, shownLang, useSettings, withShownLang } from "../../store/settings";
 import { changeSource, startListening, stopListening, useSession } from "../../store/session";
 import { setPanelOpen } from "./panel";
 import { AppPicker } from "../../components/AppPicker";
@@ -15,6 +15,10 @@ export function TopBar({ minimal }: { minimal: boolean }) {
   const subtitleVisible = useSession((s) => s.ui.subtitleVisible);
   const running = state === "running";
   const source: Source = running && runningSource ? runningSource : settings.source;
+  const sessionMode = useSession((s) => s.mode);
+  // 进行中不能换模式（翻译服务在开始时就定好了），显示这次的模式
+  const mode: Mode = state !== "idle" && sessionMode ? sessionMode : settings.mode;
+  const lang = langLabel(mode);
   const subtitleKey = formatHotkey(settings.hotkeys.subtitle);
   const panelOpen = useSession((s) => s.panelOpen);
 
@@ -25,7 +29,17 @@ export function TopBar({ minimal }: { minimal: boolean }) {
       {!minimal && (
         <>
           <div className="ml-2 h-4 w-px bg-line" />
-          <span className="text-[13px] text-fg-3">听</span>
+          <Select
+            compact
+            className="w-[108px]"
+            value={mode}
+            disabled={state !== "idle"}
+            title={state !== "idle" ? "停止后可以切换" : "这次做什么"}
+            onChange={(m) => useSettings.getState().update((s) => ({ ...s, mode: m }))}
+            options={(["translate", "summary", "both", "transcribe"] as Mode[]).map((v) => ({ value: v, label: MODE_LABEL[v] }))}
+          />
+          {/* 窗口窄时省掉「听」字（音源的名字本身看得懂），给多出来的「做什么」腾位置 */}
+          <span className="ml-1 hidden text-[13px] text-fg-3 min-[880px]:inline">听</span>
           <Select
             compact
             className="w-[104px]"
@@ -34,20 +48,24 @@ export function TopBar({ minimal }: { minimal: boolean }) {
             options={(["mic", "system", "both"] as Source[]).map((v) => ({ value: v, label: SOURCE_LABEL[v] }))}
           />
           {source !== "mic" && <AppPicker compact />}
-          <span className="ml-1 text-[13px] text-fg-3">译成</span>
-          <LangSelect
-            compact
-            className="w-[96px]"
-            value={settings.targetLang}
-            languages={presets.languages}
-            onChange={(v) => useSettings.getState().update((s) => withTarget(s, v))}
-          />
+          {lang && (
+            <>
+              <span className="ml-1 text-[13px] text-fg-3">{lang}</span>
+              <LangSelect
+                compact
+                className="w-[96px]"
+                value={shownLang({ ...settings, mode })}
+                languages={presets.languages}
+                onChange={(v) => useSettings.getState().update((s) => withShownLang({ ...s, mode }, v))}
+              />
+            </>
+          )}
         </>
       )}
       <div data-tauri-drag-region className="h-full flex-1" />
       {running && <Meters source={source} />}
       {!minimal && <StartStop />}
-      {!minimal && settings.summary.live && (
+      {!minimal && liveSummary({ ...settings, mode }) && (
         <IconButton
           label="实时总结"
           onClick={() => void setPanelOpen(!panelOpen)}

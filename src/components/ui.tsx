@@ -1,7 +1,21 @@
 // 基础组件：按钮、输入框、下拉框、开关、分段选择、滑块、折叠区、测试按钮
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { errorText, formatHotkey, type Language, type Source, type TestResult } from "../lib/ipc";
-import { IconCheck, IconChevron, IconExternal, IconEye, IconEyeOff, IconMic, IconMonitor, IconUsers, IconX } from "./icons";
+import { errorText, formatHotkey, type Language, type Mode, type Source, type TestResult } from "../lib/ipc";
+import {
+  IconCheck,
+  IconChevron,
+  IconExternal,
+  IconEye,
+  IconEyeOff,
+  IconMic,
+  IconMonitor,
+  IconSpark,
+  IconText,
+  IconTranslate,
+  IconTranslateSpark,
+  IconUsers,
+  IconX,
+} from "./icons";
 import { api } from "../lib/ipc";
 
 export function cx(...c: (string | false | null | undefined)[]) {
@@ -147,20 +161,26 @@ export function Select<T extends string>({
   options,
   className,
   compact,
+  disabled,
+  title,
 }: {
   value: T;
   onChange: (v: T) => void;
   options: { value: T; label: string }[];
   className?: string;
   compact?: boolean;
+  disabled?: boolean;
+  title?: string;
 }) {
   return (
-    <div className={cx("relative", className)}>
+    <div className={cx("relative", className)} title={title}>
       <select
         className={cx(
           "w-full appearance-none rounded-lg border border-line bg-bg pl-3 pr-8 text-fg outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition",
           compact ? "h-8 text-[13px]" : "h-9 text-[13px]",
+          disabled && "cursor-not-allowed opacity-60",
         )}
+        disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value as T)}
       >
@@ -227,17 +247,50 @@ export const SOURCE_HINT: Record<Source, string> = {
 
 export const SOURCE_LABEL: Record<Source, string> = { mic: "麦克风", system: "电脑声音", both: "会议" };
 
-/** 听什么：麦克风 / 电脑声音 / 会议 */
-export function SourcePicker({ value, onChange, size = "md" }: { value: Source; onChange: (v: Source) => void; size?: "md" | "lg" }) {
+export const MODE_LABEL: Record<Mode, string> = { translate: "翻译", summary: "总结", both: "翻译+总结", transcribe: "只转文字" };
+
+export const MODE_HINT: Record<Mode, string> = {
+  translate: "听到的话实时变成文字，并同步翻译成你需要的语言",
+  summary: "听到的话实时变成文字，边听边提炼要点，结束后生成总结报告",
+  both: "实时转文字并翻译，边听边提炼要点，结束后生成总结报告",
+  transcribe: "听到的话实时变成文字，不翻译也不总结",
+};
+
+const MODE_ORDER: Mode[] = ["translate", "summary", "both", "transcribe"];
+
+/** 这次做什么：翻译 / 总结 / 翻译+总结 / 只转文字 */
+export function ModePicker({ value, onChange, size = "md" }: { value: Mode; onChange: (v: Mode) => void; size?: "md" | "lg" }) {
   const is = size === "lg" ? 17 : 15;
-  const opts: { v: Source; label: string; icon: ReactNode }[] = [
-    { v: "mic", label: "麦克风", icon: <IconMic size={is} /> },
-    { v: "system", label: "电脑声音", icon: <IconMonitor size={is} /> },
-    { v: "both", label: "会议", icon: <IconUsers size={is} /> },
-  ];
+  const icon: Record<Mode, ReactNode> = {
+    translate: <IconTranslate size={is} />,
+    summary: <IconSpark size={is} />,
+    both: <IconTranslateSpark size={is} />,
+    transcribe: <IconText size={is} />,
+  };
+  return (
+    <SegmentedPicker
+      size={size}
+      value={value}
+      onChange={onChange}
+      options={MODE_ORDER.map((v) => ({ v, label: MODE_LABEL[v], icon: icon[v] }))}
+    />
+  );
+}
+
+function SegmentedPicker<T extends string>({
+  value,
+  onChange,
+  options,
+  size,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { v: T; label: string; icon: ReactNode }[];
+  size: "md" | "lg";
+}) {
   return (
     <div className={cx("inline-flex rounded-xl bg-surface-2 p-1", size === "lg" ? "h-11" : "h-9")}>
-      {opts.map((o) => (
+      {options.map((o) => (
         <button
           key={o.v}
           type="button"
@@ -254,6 +307,17 @@ export function SourcePicker({ value, onChange, size = "md" }: { value: Source; 
       ))}
     </div>
   );
+}
+
+/** 听什么：麦克风 / 电脑声音 / 会议 */
+export function SourcePicker({ value, onChange, size = "md" }: { value: Source; onChange: (v: Source) => void; size?: "md" | "lg" }) {
+  const is = size === "lg" ? 17 : 15;
+  const opts: { v: Source; label: string; icon: ReactNode }[] = [
+    { v: "mic", label: "麦克风", icon: <IconMic size={is} /> },
+    { v: "system", label: "电脑声音", icon: <IconMonitor size={is} /> },
+    { v: "both", label: "会议", icon: <IconUsers size={is} /> },
+  ];
+  return <SegmentedPicker size={size} value={value} onChange={onChange} options={opts} />;
 }
 
 export function Slider({

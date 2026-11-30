@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { api, formatHotkey } from "../../lib/ipc";
 import { cx } from "../../components/ui";
 import { IconCursorOff, IconPin, IconX } from "../../components/icons";
-import { syncSettingsAcrossWindows, useSettings } from "../../store/settings";
+import { syncSettingsAcrossWindows, translates, useSettings } from "../../store/settings";
 import { initSessionListeners, useSession, type Item } from "../../store/session";
 import { speakerLabeler } from "../../lib/speakers";
 
@@ -37,7 +37,7 @@ export function SubtitleWindow() {
 
   if (!settings) return null;
   const cfg = settings.subtitle;
-  const show = settings.translate.enabled ? cfg.show : "original";
+  const show = translates(settings.mode) ? cfg.show : "original";
   const recent = items.filter((i) => i.text).slice(-Math.max(1, cfg.lines));
   const label = speakerLabeler(items, names);
 

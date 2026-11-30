@@ -57,13 +57,104 @@ pub fn speaker_legend(speakers: &[ReportSpeaker]) -> String {
         .join("；")
 }
 
-/// 原文排版：同一人连续、间隔不到 10 秒的句子合并成一行，行首是时间和说话人代号
+fn is_punct(c: char) -> bool {
+    "，。、！？；：,.!?;:…—~～".contains(c)
+}
+
+fn is_sentence_end(c: char) -> bool {
+    "。！？.!?".contains(c)
+}
+
+/// 发给模型前的轻度清理：去掉不影响意思的语气词和连续重复，省 token，也避免它们被当成内容写进总结。
+/// 只处理确定没有实际意思的部分；"那个""就是""然后"这类有时有意思的词交给模型判断。
+/// - 嗯、呃：在中文里几乎只作语气词，都去掉；
+/// - 额、啊、哦、噢、唉、哎、诶、欸、唔：单独出现（前后是标点或句首句尾）时才去掉（"金额""好啊"不动）；
+/// - 英文 um、uh、er、hmm 等；
+/// - 对对对 → 对，好好好 / 是是是 / 行行行 → 一个（"好好学习"不动）。
+///
+/// 清理后没有文字的句子返回空字符串。
+pub fn clean_filler(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let boundary = |c: char| c.is_whitespace() || is_punct(c);
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '嗯' || c == '呃' {
+            i += 1;
+            continue;
+        }
+        if "额啊哦噢唉哎诶欸唔".contains(c) {
+            let before = out.chars().last().is_none_or(boundary);
+            let after = chars.get(i + 1).is_none_or(|&n| boundary(n));
+            if before && after {
+                i += 1;
+                continue;
+            }
+        }
+        if c.is_ascii_alphabetic() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            if !matches!(word.to_ascii_lowercase().as_str(), "um" | "umm" | "uh" | "uhm" | "er" | "erm" | "hmm" | "hm" | "mm" | "mhm") {
+                out.push_str(&word);
+            }
+            continue;
+        }
+        if "对好是行".contains(c) {
+            let run = chars[i..].iter().take_while(|&&x| x == c).count();
+            if (c == '对' && run >= 2) || run >= 3 {
+                out.push(c);
+                i += run;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    // 整理标点：去掉开头的标点、连续的标点（保留更强的那个）和多余的空格
+    let mut tidy = String::with_capacity(out.len());
+    for c in out.chars() {
+        if c.is_whitespace() {
+            if !tidy.is_empty() && !tidy.ends_with(char::is_whitespace) {
+                tidy.push(' ');
+            }
+            continue;
+        }
+        if is_punct(c) {
+            let kept = tidy.trim_end().len();
+            tidy.truncate(kept);
+            match tidy.chars().last() {
+                None => {}
+                Some(l) if is_punct(l) => {
+                    if is_sentence_end(c) && !is_sentence_end(l) {
+                        tidy.pop();
+                        tidy.push(c);
+                    }
+                }
+                Some(_) => tidy.push(c),
+            }
+            continue;
+        }
+        tidy.push(c);
+    }
+    if !tidy.chars().any(char::is_alphanumeric) {
+        return String::new();
+    }
+    tidy.trim().to_string()
+}
+
+/// 原文排版：同一人连续、间隔不到 10 秒的句子合并成一行，行首是时间和说话人代号。
+/// 每句先去掉语气词等（见 clean_filler），只剩语气词的句子不要
 pub fn format_lines(lines: &[Line], speakers: &[ReportSpeaker]) -> String {
     let mut out = String::new();
     let mut cur: Option<(u64, Option<&str>, u64)> = None; // (开始, 说话人, 上一句结束)
     for l in lines {
         let tok = token_of(speakers, &l.speaker);
-        let text = l.text.trim();
+        let cleaned = clean_filler(&l.text);
+        let text = cleaned.as_str();
         if text.is_empty() {
             continue;
         }
@@ -147,6 +238,20 @@ mod tests {
         assert_eq!(spk.len(), 2);
         assert_eq!(speaker_legend(&spk), "S1 = 我（录音的人自己）；S2 = 对方");
         assert_eq!(format_lines(&lines, &spk), "[00:00 S1] 大家好。开始吧。\n[00:09 S2] 好的。");
+    }
+
+    #[test]
+    fn filler_words_removed() {
+        assert_eq!(clean_filler("就只要是能够呃是测试方面的东西"), "就只要是能够是测试方面的东西");
+        assert_eq!(clean_filler("所以我们去看一下，呃，观测一下"), "所以我们去看一下，观测一下");
+        assert_eq!(clean_filler("嗯。"), "");
+        assert_eq!(clean_filler("啊？"), "");
+        assert_eq!(clean_filler("额，这个金额不对。"), "这个金额不对。");
+        assert_eq!(clean_filler("对对对，好好好，就这么定。"), "对，好，就这么定。");
+        assert_eq!(clean_filler("好好学习，安全测试啊、性能测试啊都可以。"), "好好学习，安全测试啊、性能测试啊都可以。");
+        assert_eq!(clean_filler("哦，原来如此，嗯嗯。"), "原来如此。");
+        assert_eq!(clean_filler("So um, I think, uh, we should ship it."), "So, I think, we should ship it.");
+        assert_eq!(clean_filler("Hmm."), "");
     }
 
     #[test]

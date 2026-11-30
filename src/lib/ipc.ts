@@ -4,6 +4,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ReportDoc } from "../report/types";
 
 export type Source = "mic" | "system" | "both";
+/** 这次做什么：翻译 / 总结 / 翻译+总结 / 只转文字 */
+export type Mode = "translate" | "summary" | "both" | "transcribe";
 /** 单个音源（权限、通道） */
 export type SingleSource = "mic" | "system";
 export type Channel = "mic" | "system";
@@ -19,7 +21,6 @@ export interface SttSettings {
 }
 
 export interface LlmSettings {
-  enabled: boolean;
   preset: string;
   useSttKey: boolean;
   baseUrl: string;
@@ -47,9 +48,9 @@ export interface HotkeySettings {
 }
 
 export interface SummarySettings {
-  /** 进行中实时总结（主窗口右侧面板） */
+  /** 选了「总结」时：进行中实时总结（主窗口右侧面板） */
   live: boolean;
-  /** 结束后自动生成报告 */
+  /** 选了「总结」时：结束后自动生成报告 */
   report: boolean;
   /** 和翻译用同一个服务和 Key */
   useTranslateLlm: boolean;
@@ -70,6 +71,8 @@ export interface SummarySettings {
 
 export interface Settings {
   onboarded: boolean;
+  /** 这次做什么（开始页选择，记住上次的） */
+  mode: Mode;
   source: Source;
   micDevice: string;
   /** 电脑声音只听这个 App（bundle ID），空字符串为全部 */
@@ -212,6 +215,8 @@ export type PipelineEvent =
   | { type: "trDone"; uttId: number; text: string; ttftMs: number; speechToFirstMs: number; speechToDoneMs: number }
   | { type: "trError"; uttId: number; message: string }
   | { type: "speaker"; channel: Channel; uttId: number; speaker: number }
+  /** 进行中统一重新归类后，一批句子的说话人改了 */
+  | { type: "speakers"; labels: { channel: Channel; uttId: number; speaker: number }[] }
   | { type: "speakersFinal"; labels: { channel: Channel; uttId: number; speaker: number }[] };
 
 export type Permission = "granted" | "denied" | "undetermined" | "unknown";

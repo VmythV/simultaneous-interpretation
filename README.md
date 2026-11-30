@@ -6,7 +6,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](#许可协议)
 [![Release](https://img.shields.io/github/v/release/VmythV/simultaneous-interpretation?include_prereleases&label=download)](https://github.com/VmythV/simultaneous-interpretation/releases/latest)
 
-**听译（TingYi）** 是一款开箱即用的 macOS 实时语音转文字与同声传译桌面应用。无需安装虚拟声卡，选好「听什么」（麦克风 / 电脑声音 / 双路会议），说话内容即可实时转为文字并流式翻译成目标语言。
+**听译（TingYi）** 是一款开箱即用的 macOS 实时语音转文字与同声传译桌面应用。无需安装虚拟声卡，开始前选好「做什么」（翻译 / 总结 / 翻译+总结 / 只转文字）和「听什么」（麦克风 / 电脑声音 / 双路会议），说话内容即可实时转为文字，并流式翻译成目标语言、边听边整理总结。
 
 ---
 
@@ -20,8 +20,8 @@
   - **语音识别（STT）**：支持阿里云百炼实时流式识别（静音自动停推不计费），以及硅基流动、OpenAI 或任意兼容 `/v1/audio/transcriptions` 的分段识别服务。
   - **AI 翻译（LLM）**：支持阿里云百炼、DeepSeek、OpenAI、Ollama 本地模型及任意兼容 `/v1/chat/completions` 的大模型接口，自动携带上下文保证术语与人称前后一致。
 - **菜单栏常驻与全局快捷键**：关闭主窗口后自动驻留系统菜单栏；支持全局快捷键一键启停、开关字幕与切换鼠标穿透。
-- **区分不同说话人**：用本机声纹模型（3D-Speaker CAM++，不联网、不收费）判断每句话是谁说的；会议模式下区分「对方」里的不同的人，点标签即可改名，人数分错时可在历史记录里指定人数重新区分。
-- **智能总结与图文报告**：进行中每隔几分钟提炼要点、待办和实时思维导图；结束后先出思维导图，再在后台并行生成排版精美的单文件 HTML 报告（总览、关键数据、话题时间轴、讨论热度、发言占比、分章节详述、决定与风险，最后是待办清单），可导出 HTML / Markdown / 思维导图 SVG。边听边整理，3 小时的会议停止后约 20 秒开始出思维导图、约 2 分钟出完整报告。
+- **区分不同说话人**：用本机声纹模型（3D-Speaker CAM++，不联网、不收费）判断每句话是谁说的，谱聚类自动估计人数，进行中每 30 秒左右统一修正一次；会议模式下区分「对方」里的不同的人，点标签即可改名，人数分错时可在历史记录里指定人数重新区分。
+- **智能总结与图文报告**：自动略过语气词、口头禅和重复；进行中每隔几分钟提炼要点、待办和实时思维导图；结束后先出思维导图，再在后台并行生成排版精美的单文件 HTML 报告（总览、关键数据、话题时间轴、讨论热度、发言占比、分章节详述、决定与风险，最后是待办清单），可导出 HTML / Markdown / 思维导图 SVG。边听边整理，3 小时的会议停止后约 20 秒开始出思维导图、约 2 分钟出完整报告。
 - **本地历史与多格式导出**：会话记录可选保存在本地，支持随时回看并导出为 **TXT**、**Markdown** 或带时间轴的 **SRT 字幕文件**。
 - **隐私优先**：无中间服务端，API Key 仅以 `600` 权限保存在本机配置文件中，音频与文本直连你所配置的服务商（或本机 Ollama）。
 
@@ -169,6 +169,7 @@ npm run typecheck    # 前端 TypeScript 类型检查
 npm run report:sample  # 用样例数据生成报告样张 docs/report-sample.html
 # 区分说话人、总结的命令行验证（见 docs/SUMMARY.md 第 12 节）
 cargo run --release -p tingyi-cli -- diarize <16kHz.wav> --rttm <标准答案.rttm>
+cargo run --release -p tingyi-cli -- relabel <历史记录.voices>   # 用保存的声纹重新区分，打印进行中的人数变化
 cargo run --release -p tingyi-cli -- summarize <历史记录.json> --live
 ```
 

@@ -20,6 +20,8 @@ struct Live {
     id: String,
     summarizer: Summarizer,
     ticker: JoinHandle<()>,
+    /// 开始时选了「结束后生成报告」
+    report: bool,
 }
 
 struct Job {
@@ -72,11 +74,11 @@ fn make(app: &AppHandle, record: &Record, ended: bool, prev: Option<SummaryState
 }
 
 impl SummaryHub {
-    /// 会话开始：开着「实时总结」或「结束后生成报告」时，边听边整理
+    /// 会话开始：选了「总结」（实时总结或结束后生成报告）时，边听边整理
     pub fn on_start(&self, app: &AppHandle) {
         let state = app.state::<AppState>();
         let settings = state.settings();
-        if !(settings.summary.live || settings.summary.report) {
+        if !settings.mode.summarizes() || !(settings.summary.live || settings.summary.report) {
             return;
         }
         let Some(record) = state.history.current_record() else { return };
@@ -97,7 +99,7 @@ impl SummaryHub {
                 }
             }
         });
-        *self.live.lock().unwrap() = Some(Live { id: record.id, summarizer, ticker });
+        *self.live.lock().unwrap() = Some(Live { id: record.id, summarizer, ticker, report: settings.summary.report });
     }
 
     /// 会话结束（历史记录已经写完）：开着「结束后生成报告」且内容够长时，在后台生成报告
@@ -112,7 +114,7 @@ impl SummaryHub {
         let minutes = record.ended_at.saturating_sub(record.started_at) / 60_000;
         let enough = minutes >= settings.summary.min_minutes as u64 && chars >= 200;
         let s = live.summarizer.clone();
-        let task = if settings.summary.report && enough {
+        let task = if live.report && enough {
             let ended = record.ended_at;
             tauri::async_runtime::spawn(async move {
                 let _ = s.finish(lines, labels, ended).await;

@@ -26,6 +26,41 @@ pub enum Source {
     Both,
 }
 
+/// 这次做什么：开始前在开始页 / 顶栏选，记住上次的选择
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// 转文字 + 翻译
+    Translate,
+    /// 转文字 + 实时总结 / 结束后报告（不翻译）
+    Summary,
+    /// 翻译 + 总结
+    #[default]
+    Both,
+    /// 只转文字
+    Transcribe,
+}
+
+impl Mode {
+    pub fn translates(self) -> bool {
+        matches!(self, Mode::Translate | Mode::Both)
+    }
+    pub fn summarizes(self) -> bool {
+        matches!(self, Mode::Summary | Mode::Both)
+    }
+
+    /// 旧版本没有 mode：由「翻译」开关和「总结」的两个开关推算
+    fn from_legacy(v: &serde_json::Value) -> Self {
+        let flag = |p: &str| v.pointer(p).and_then(|x| x.as_bool()).unwrap_or(true);
+        match (flag("/translate/enabled"), flag("/summary/live") || flag("/summary/report")) {
+            (true, true) => Mode::Both,
+            (true, false) => Mode::Translate,
+            (false, true) => Mode::Summary,
+            (false, false) => Mode::Transcribe,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SubtitleShow {
@@ -86,9 +121,9 @@ impl Default for HistorySettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SummarySettings {
-    /// 进行中实时总结（主窗口右侧面板）
+    /// 选了「总结」时：进行中实时总结（主窗口右侧面板）
     pub live: bool,
-    /// 结束后自动生成报告
+    /// 选了「总结」时：结束后自动生成报告
     pub report: bool,
     /// 和翻译用同一个服务和 Key
     pub use_translate_llm: bool,
@@ -163,6 +198,8 @@ impl Default for SpeakerPrefs {
 pub struct Settings {
     /// 是否已完成首次启动向导
     pub onboarded: bool,
+    /// 这次做什么（翻译 / 总结 / 翻译+总结 / 只转文字）
+    pub mode: Mode,
     pub source: Source,
     /// 麦克风设备 ID，空字符串为系统默认
     pub mic_device: String,
@@ -206,8 +243,6 @@ pub struct SttSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LlmSettings {
-    /// 关闭后只转文字
-    pub enabled: bool,
     pub preset: String,
     /// 与语音识别共用 Key（两边都是阿里云百炼时）
     pub use_stt_key: bool,
@@ -224,6 +259,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             onboarded: false,
+            mode: Mode::default(),
             source: Source::Mic,
             mic_device: String::new(),
             system_app: String::new(),
@@ -264,7 +300,6 @@ impl Default for LlmSettings {
     fn default() -> Self {
         let p = &presets::llm_presets()[0];
         Self {
-            enabled: true,
             preset: p.id.into(),
             use_stt_key: true,
             base_url: p.base_url.into(),
@@ -280,7 +315,7 @@ impl Default for LlmSettings {
 impl Settings {
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+            Ok(text) => Self::parse(&text).unwrap_or_else(|e| {
                 // 文件损坏：备份后用默认值，避免丢失用户的 Key
                 let backup = path.with_extension("json.bak");
                 let _ = std::fs::copy(path, &backup);
@@ -289,6 +324,21 @@ impl Settings {
             }),
             Err(_) => Self::default(),
         }
+    }
+
+    fn parse(text: &str) -> serde_json::Result<Self> {
+        let v: serde_json::Value = serde_json::from_str(text)?;
+        let legacy = v.get("mode").is_none().then(|| Mode::from_legacy(&v));
+        let mut s: Self = serde_json::from_value(v)?;
+        if let Some(mode) = legacy {
+            s.mode = mode;
+        }
+        // 选了总结却把两种总结都关了：等于没选，都打开
+        if s.mode.summarizes() && !s.summary.live && !s.summary.report {
+            s.summary.live = true;
+            s.summary.report = true;
+        }
+        Ok(s)
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
@@ -350,7 +400,7 @@ impl Settings {
     }
 
     pub fn translate_settings(&self) -> Result<Option<TranslateSettings>, String> {
-        if !self.translate.enabled {
+        if !self.mode.translates() {
             return Ok(None);
         }
         Ok(Some(TranslateSettings {
@@ -444,6 +494,23 @@ mod tests {
         let cfg = s.pipeline_config(None).unwrap();
         assert_eq!(cfg.vad.min_silence_ms, 500);
         assert_eq!(cfg.translate.unwrap().llm.api_key, "k");
+    }
+
+    #[test]
+    fn mode_from_legacy_switches() {
+        let s = Settings::parse(r#"{"translate":{"enabled":false},"summary":{"live":true,"report":false}}"#).unwrap();
+        assert_eq!(s.mode, Mode::Summary);
+        let s = Settings::parse(r#"{"translate":{"enabled":true},"summary":{"live":false,"report":false}}"#).unwrap();
+        assert_eq!(s.mode, Mode::Translate);
+        let s = Settings::parse(r#"{"translate":{"enabled":false},"summary":{"live":false,"report":false}}"#).unwrap();
+        assert_eq!(s.mode, Mode::Transcribe);
+        assert_eq!(Settings::parse("{}").unwrap().mode, Mode::Both);
+        // 有 mode 时以它为准
+        let s = Settings::parse(r#"{"mode":"translate","translate":{"enabled":false}}"#).unwrap();
+        assert_eq!(s.mode, Mode::Translate);
+        // 只转文字不需要翻译的 Key
+        let s = Settings::parse(r#"{"mode":"transcribe","stt":{"apiKey":"k"},"translate":{"useSttKey":false}}"#).unwrap();
+        assert!(s.pipeline_config(None).unwrap().translate.is_none());
     }
 
     #[test]

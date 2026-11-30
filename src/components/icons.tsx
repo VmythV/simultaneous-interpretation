@@ -163,6 +163,27 @@ export const IconSpark = (p: P) => (
   </Svg>
 );
 
+export const IconTranslate = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 5h9M8.5 3v2M11 5c-.8 3.6-3.4 6.6-7 8.5M6.5 8.5c1.2 2 3 3.6 5 4.5" />
+    <path d="M13 21l4-9 4 9M14.4 18h5.2" />
+  </Svg>
+);
+
+/** 翻译 + 总结 */
+export const IconTranslateSpark = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 5h9M7.5 3v2M10 5c-.8 3.6-3.4 6.6-7 8.5M5.5 8.5c1.2 2 3 3.6 5 4.5" />
+    <path d="M17 11l1.3 3.7 3.7 1.3-3.7 1.3L17 21l-1.3-3.7-3.7-1.3 3.7-1.3z" />
+  </Svg>
+);
+
+export const IconText = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 6h16M4 11h16M4 16h10" />
+  </Svg>
+);
+
 export const IconHistory = (p: P) => (
   <Svg {...p}>
     <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />

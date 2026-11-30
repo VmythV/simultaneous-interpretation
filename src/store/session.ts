@@ -10,12 +10,13 @@ import {
   type SessionEvent,
   type SessionState,
   type SettingsTab,
+  type Mode,
   type SingleSource,
   type SpeakerNames,
   type Source,
   type UiState,
 } from "../lib/ipc";
-import { useSettings } from "./settings";
+import { translates, useSettings } from "./settings";
 import { speakerLabeler } from "../lib/speakers";
 
 export type TrState = "none" | "pending" | "streaming" | "done" | "error";
@@ -43,6 +44,8 @@ export interface Banner {
 interface SessionStore {
   state: SessionState;
   source: Source | null;
+  /** 当前（或上一次）会话的模式：停止后再切换模式，已有的记录仍按当时的模式显示 */
+  mode: Mode | null;
   items: Item[];
   /** 最多保留几条（字幕窗口只需要最近几句） */
   maxItems: number;
@@ -66,6 +69,7 @@ interface SessionStore {
 export const useSession = create<SessionStore>(() => ({
   state: "idle",
   source: null,
+  mode: null,
   items: [],
   maxItems: Infinity,
   level: { mic: 0, system: 0 },
@@ -148,7 +152,7 @@ function onPipeline(ev: PipelineEvent) {
       updateItem(ev.uttId, (it) => ({ ...it, channel: ev.channel, text: ev.text }), () => blank(ev.uttId, ev.channel));
       break;
     case "sttFinal": {
-      const translating = useSettings.getState().settings?.translate.enabled ?? true;
+      const translating = sessionTranslates();
       updateItem(
         ev.uttId,
         (it) => ({
@@ -184,6 +188,7 @@ function onPipeline(ev: PipelineEvent) {
     case "speaker":
       updateItem(ev.uttId, (it) => (it.speaker === ev.speaker ? it : { ...it, speaker: ev.speaker }));
       break;
+    case "speakers":
     case "speakersFinal": {
       const map = new Map(ev.labels.map((l) => [l.uttId, l.speaker]));
       set({ items: get().items.map((it) => (map.has(it.id) && map.get(it.id) !== it.speaker ? { ...it, speaker: map.get(it.id) } : it)) });
@@ -237,12 +242,18 @@ async function permissionOk(kind: SingleSource): Promise<boolean> {
 }
 
 /** 开始：先检查权限，再启动 */
+/** 当前会话要不要翻译（还没开始过时按设置里选的模式） */
+export function sessionTranslates(): boolean {
+  const mode = get().mode ?? useSettings.getState().settings?.mode;
+  return mode ? translates(mode) : true;
+}
+
 export async function startListening() {
   await useSettings.getState().flush();
   const settings = useSettings.getState().settings;
   if (!settings || get().state !== "idle") return;
   const source = settings.source;
-  set({ state: "starting", source, banner: null, permissionIssue: null });
+  set({ state: "starting", source, mode: settings.mode, banner: null, permissionIssue: null });
   try {
     const kinds: SingleSource[] = source === "both" ? ["mic", "system"] : [source];
     for (const k of kinds) {

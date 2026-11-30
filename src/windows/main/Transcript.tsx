@@ -3,14 +3,17 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { api, errorText, formatDateTime, type ExportFormat } from "../../lib/ipc";
 import { Button, Menu, cx } from "../../components/ui";
 import { IconArrowDown, IconCheck, IconCopy, IconExport, IconTrash } from "../../components/icons";
-import { useSettings } from "../../store/settings";
+import { translates, useSettings } from "../../store/settings";
 import { renameSpeaker, retranslate, toExportEntries, transcriptText, useSession, type Item } from "../../store/session";
 import { SpeakerTag } from "../../components/SpeakerTag";
 import { listSpeakers, speakerLabeler, type SpeakerTagInfo } from "../../lib/speakers";
 
 export function Transcript() {
   const items = useSession((s) => s.items);
-  const translating = useSettings((s) => s.settings?.translate.enabled ?? true);
+  const sessionMode = useSession((s) => s.mode);
+  const settingsMode = useSettings((s) => s.settings?.mode);
+  const mode = sessionMode ?? settingsMode;
+  const translating = mode ? translates(mode) : true;
   const names = useSession((s) => s.speakerNames);
   const label = useMemo(() => speakerLabeler(items, names), [items, names]);
   const suggestionKey = useMemo(() => [...new Set(listSpeakers(items, names).map((s) => s.label))].join("\n"), [items, names]);

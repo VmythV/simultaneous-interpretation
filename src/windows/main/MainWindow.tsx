@@ -1,7 +1,7 @@
 // 主窗口：未配置 → 首次启动向导；未开始且没有记录 → 引导页；否则 → 记录页
 import { useEffect } from "react";
 import { api } from "../../lib/ipc";
-import { syncSettingsAcrossWindows, useSettings } from "../../store/settings";
+import { liveSummary, syncSettingsAcrossWindows, useSettings } from "../../store/settings";
 import { initSessionListeners, startListening, toggleListening, useSession } from "../../store/session";
 import { Onboarding } from "../onboarding/Onboarding";
 import { IdleView } from "./IdleView";
@@ -18,7 +18,9 @@ export function MainWindow() {
   const hasItems = useSession((s) => s.items.length > 0);
   const state = useSession((s) => s.state);
   const panelOpen = useSession((s) => s.panelOpen);
-  const live = useSettings((s) => s.settings?.summary.live ?? false);
+  const sessionMode = useSession((s) => s.mode);
+  // 进行中按这次会话的模式；没在进行时按设置里选的
+  const live = useSettings((s) => (s.settings ? liveSummary({ ...s.settings, mode: state !== "idle" && sessionMode ? sessionMode : s.settings.mode }) : false));
 
   // 开着实时总结时，开始后自动展开右侧面板（这次会话里手动收起过就不再自动展开）
   useEffect(() => {
