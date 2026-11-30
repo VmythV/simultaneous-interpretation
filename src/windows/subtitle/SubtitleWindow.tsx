@@ -14,6 +14,8 @@ export function SubtitleWindow() {
   const items = useSession((s) => s.items);
   const state = useSession((s) => s.state);
   const clickThrough = useSession((s) => s.ui.clickThrough);
+  // 所有 Hook 必须放在下面的 `if (!settings) return null` 之前，否则设置加载完后 Hook 数量变化，React 报错、整个字幕窗口变成空白
+  const names = useSession((s) => s.speakerNames);
 
   useEffect(() => {
     document.documentElement.style.background = "transparent";
@@ -37,7 +39,6 @@ export function SubtitleWindow() {
   const cfg = settings.subtitle;
   const show = settings.translate.enabled ? cfg.show : "original";
   const recent = items.filter((i) => i.text).slice(-Math.max(1, cfg.lines));
-  const names = useSession((s) => s.speakerNames);
   const label = speakerLabeler(items, names);
 
   return (
