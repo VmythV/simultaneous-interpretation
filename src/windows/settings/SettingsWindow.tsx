@@ -76,7 +76,7 @@ export function SettingsWindow({ initialTab }: { initialTab: SettingsTab }) {
           </button>
         ))}
         <div className="flex-1" />
-        <div className="px-2 pb-1 text-xs text-fg-3">
+        <div className="px-3 pb-1 text-xs text-fg-3">
           {saveError ? <span className="text-danger">保存失败：{saveError}</span> : saving ? "保存中…" : savedAt ? "已自动保存" : "修改会自动保存"}
         </div>
       </nav>

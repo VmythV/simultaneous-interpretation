@@ -31,7 +31,8 @@ export function Notices() {
               </Button>
             </div>
           </div>
-          <IconButton label="关闭" onClick={() => useSession.setState({ permissionIssue: null })}>
+          {/* 32px 的按钮往上、往右收，让 × 和标题行居中、和左边图标一样距边框 16px */}
+          <IconButton label="关闭" className="-my-1.5 -mr-2 shrink-0" onClick={() => useSession.setState({ permissionIssue: null })}>
             <IconX size={15} />
           </IconButton>
         </div>
@@ -41,7 +42,7 @@ export function Notices() {
           <IconAlert size={16} className="mt-0.5 shrink-0" />
           <span className="selectable flex-1 break-all leading-relaxed">{banner.message}</span>
           {banner.action && (
-            <Button size="sm" onClick={() => void api.openSettings(banner.action!.tab)}>
+            <Button size="sm" className="-my-1 shrink-0" onClick={() => void api.openSettings(banner.action!.tab)}>
               {banner.action.label}
             </Button>
           )}

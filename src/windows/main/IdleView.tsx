@@ -32,19 +32,22 @@ export function IdleView() {
         ))}
       </ol>
 
-      <div className="mt-9 grid grid-cols-[auto_auto] items-center gap-x-4 gap-y-3.5">
-        <span className="text-right text-[14px] text-fg-2">听</span>
-        <SourcePicker size="lg" value={settings.source} onChange={(source) => update((s) => ({ ...s, source }))} />
+      {/* 三列：标签 | 控件 | 空白。两侧等宽，控件列正好在窗口中线上，和上下居中的内容对齐 */}
+      <div className="mt-9 grid w-full grid-cols-[1fr_auto_1fr] items-center gap-x-4 gap-y-3.5">
+        <span className="col-start-1 text-right text-[14px] text-fg-2">听</span>
+        <div className="col-start-2 flex">
+          <SourcePicker size="lg" value={settings.source} onChange={(source) => update((s) => ({ ...s, source }))} />
+        </div>
         {settings.source !== "mic" && (
           <>
-            <span className="text-right text-[14px] text-fg-2">来自</span>
-            <div>
+            <span className="col-start-1 text-right text-[14px] text-fg-2">来自</span>
+            <div className="col-start-2 flex">
               <AppPicker />
             </div>
           </>
         )}
-        <span className="text-right text-[14px] text-fg-2">译成</span>
-        <LangSelect value={settings.targetLang} onChange={(v) => update((s) => withTarget(s, v))} languages={presets.languages} className="w-full" />
+        <span className="col-start-1 text-right text-[14px] text-fg-2">译成</span>
+        <LangSelect value={settings.targetLang} onChange={(v) => update((s) => withTarget(s, v))} languages={presets.languages} className="col-start-2 w-full" />
       </div>
       <p className="mt-3 max-w-[420px] text-center text-xs leading-relaxed text-fg-3">{SOURCE_HINT[settings.source]}</p>
 

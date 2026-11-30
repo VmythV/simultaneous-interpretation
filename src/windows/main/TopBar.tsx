@@ -18,8 +18,9 @@ export function TopBar({ minimal }: { minimal: boolean }) {
   const subtitleKey = formatHotkey(settings.hotkeys.subtitle);
   const panelOpen = useSession((s) => s.panelOpen);
 
+  // 红绿灯由 tauri.conf.json 的 trafficLightPosition 移到这条 52px 顶栏的垂直中线上（左边 19–79px），左边留出位置
   return (
-    <header data-tauri-drag-region className="flex h-[52px] shrink-0 items-center gap-2.5 pl-[84px] pr-3">
+    <header data-tauri-drag-region className="flex h-[52px] shrink-0 items-center gap-2.5 pl-[94px] pr-3">
       <Status />
       {!minimal && (
         <>

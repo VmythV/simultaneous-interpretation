@@ -104,7 +104,8 @@ export function MindmapView({ markdown, title, streaming }: { markdown: string; 
           全部展开
         </Button>
       </div>
-      <p className="pointer-events-none absolute bottom-5 left-4 text-[11px] text-fg-3">拖动移动 · ⌘ + 滚轮或双指缩放 · 点分支折叠 / 展开</p>
+      {/* 和右下角工具条（38px 高）垂直居中对齐 */}
+      <p className="pointer-events-none absolute bottom-4 left-4 flex h-[38px] items-center text-[11px] text-fg-3">拖动移动 · ⌘ + 滚轮或双指缩放 · 点分支折叠 / 展开</p>
     </div>
   );
 }

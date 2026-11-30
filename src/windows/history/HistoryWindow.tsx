@@ -79,7 +79,8 @@ export function HistoryWindow() {
   return (
     <div className="flex h-full bg-bg">
       <aside className="flex w-72 shrink-0 flex-col border-r border-line bg-surface">
-        <div className="px-4 pb-3 pt-4">
+        {/* 左边距 20px，和下面列表项里的文字对齐（列表 px-2 + 列表项 px-3） */}
+        <div className="px-5 pb-3 pt-4">
           <h1 className="text-[15px] font-semibold text-fg">历史记录</h1>
           <p className="mt-0.5 text-xs text-fg-3">{list.length ? `共 ${list.length} 次` : "还没有记录"}</p>
         </div>
@@ -249,10 +250,11 @@ function Detail({ record, onChanged, onDeleted }: { record: HistoryRecord; onCha
         <div className="mx-auto flex max-w-[720px] flex-col gap-5">
           {record.entries.map((e) => (
             <div key={e.id} className="flex gap-3">
-              <span className="mt-[3px] w-11 shrink-0 text-[11px] tabular-nums text-fg-3">{clock(e.startMs)}</span>
+              {/* 时间和标签都和原文第一行居中：有译文时原文 14px（行高 22.75px），没有时 15px（行高 24.4px） */}
+              <span className={cx("w-11 shrink-0 text-[11px] tabular-nums text-fg-3", e.translation ? "mt-[3px]" : "mt-1")}>{clock(e.startMs)}</span>
               {(() => {
                 const t = label(e);
-                return t && <SpeakerTag info={t} onRename={rename} suggestions={suggestions} className="mt-[1px]" />;
+                return t && <SpeakerTag info={t} onRename={rename} suggestions={suggestions} className={e.translation ? "mt-[1.5px]" : "mt-[2px]"} />;
               })()}
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <p className={cx("break-words leading-relaxed", e.translation ? "text-[14px] text-fg-2" : "text-[15px] text-fg")}>{e.text}</p>

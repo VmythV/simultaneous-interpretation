@@ -66,7 +66,8 @@ export function HotkeysForm({ draft, onChange }: { draft: Settings; onChange: (s
       )}
 
       <div>
-        <Button size="sm" variant="ghost" onClick={() => onChange({ ...draft, hotkeys: DEFAULTS })}>
+        {/* 无背景按钮左移它的内边距，让文字和上面的说明、标签左对齐 */}
+        <Button size="sm" variant="ghost" className="-ml-2.5" onClick={() => onChange({ ...draft, hotkeys: DEFAULTS })}>
           恢复默认（{formatHotkey(DEFAULTS.toggle)}、{formatHotkey(DEFAULTS.subtitle)}、{formatHotkey(DEFAULTS.clickThrough)}）
         </Button>
       </div>

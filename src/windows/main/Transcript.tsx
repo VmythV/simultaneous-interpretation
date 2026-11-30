@@ -94,7 +94,8 @@ function RowBody({ item, translating, speaker, suggestions }: RowProps) {
   if (!speaker) return body;
   return (
     <div className="flex gap-3">
-      <SpeakerTag info={speaker} onRename={(k, n) => void renameSpeaker(k, n)} suggestions={suggestions} className="mt-[3px]" />
+      {/* 标签高 20px，和原文第一行居中：14px 原文行高 22.75px，16px 原文行高 26px */}
+      <SpeakerTag info={speaker} onRename={(k, n) => void renameSpeaker(k, n)} suggestions={suggestions} className={translating ? "mt-[1.5px]" : "mt-[3px]"} />
       {body}
     </div>
   );

@@ -196,7 +196,8 @@ export function Switch({ checked, onChange, label, hint }: { checked: boolean; o
     <label className="flex items-start justify-between gap-4">
       {(label || hint) && (
         <div className="flex flex-col gap-0.5">
-          {label && <span className="text-[13px] font-medium text-fg">{label}</span>}
+          {/* 行高和开关一样高（22px），开关正好和第一行文字垂直居中 */}
+          {label && <span className="text-[13px] font-medium leading-[22px] text-fg">{label}</span>}
           {hint && <span className="text-xs text-fg-3">{hint}</span>}
         </div>
       )}
@@ -205,7 +206,7 @@ export function Switch({ checked, onChange, label, hint }: { checked: boolean; o
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={cx("relative mt-0.5 h-[22px] w-[38px] shrink-0 rounded-full transition-colors", checked ? "bg-accent" : "bg-surface-2 border border-line")}
+        className={cx("relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors", checked ? "bg-accent" : "bg-surface-2 border border-line")}
       >
         <span
           className={cx(

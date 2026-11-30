@@ -74,7 +74,7 @@ export function SummaryPanel({ onClose }: { onClose: () => void }) {
         <IconSpark size={15} className="text-accent" />
         <span className="text-[13px] font-semibold text-fg">实时总结</span>
         <span className="flex-1 truncate text-[11px] text-fg-3">{updated === null ? "" : updated < 1 ? "刚刚更新" : `${updated} 分钟前更新`}</span>
-        <button className="rounded-md p-1 text-fg-3 hover:bg-surface-2 hover:text-fg" onClick={onClose} aria-label="收起">
+        <button className="-mr-1 rounded-md p-1 text-fg-3 hover:bg-surface-2 hover:text-fg" onClick={onClose} aria-label="收起">
           <IconX size={14} />
         </button>
       </div>
@@ -116,7 +116,7 @@ export function SummaryPanel({ onClose }: { onClose: () => void }) {
                 <ul className="flex flex-col gap-1.5">
                   {todos.map((t, i) => (
                     <li key={i} className="flex gap-2 text-[12.5px] leading-relaxed text-fg-2">
-                      <span className="mt-[3px] h-3 w-3 shrink-0 rounded-[4px] border border-fg-3" />
+                      <span className="mt-1 h-3 w-3 shrink-0 rounded-[4px] border border-fg-3" />
                       <span>
                         {sub(t.task)}
                         {(t.owner || t.due) && <span className="text-fg-3"> · {[t.owner && sub(t.owner), t.due && sub(t.due)].filter(Boolean).join(" · ")}</span>}

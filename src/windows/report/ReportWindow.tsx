@@ -109,7 +109,8 @@ export function ReportWindow({ initialId }: { initialId: string }) {
 
   return (
     <div className="flex h-full flex-col bg-bg">
-      <header data-tauri-drag-region className="flex h-[60px] shrink-0 items-center gap-3 border-b border-line pl-[84px] pr-4">
+      {/* 红绿灯浮在这条顶栏上（见 commands.rs 的 open_report），左边留出位置 */}
+      <header data-tauri-drag-region className="flex h-[60px] shrink-0 items-center gap-3 border-b border-line pl-[94px] pr-4">
         <div data-tauri-drag-region className="min-w-0 flex-1">
           <div data-tauri-drag-region className="truncate text-[14px] font-semibold text-fg">
             {resolve(title)}

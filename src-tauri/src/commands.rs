@@ -413,12 +413,17 @@ pub async fn open_report(app: AppHandle, id: String) -> CmdResult<()> {
         let _ = win.emit("report-open", &id);
         return Ok(());
     }
-    WebviewWindowBuilder::new(&app, "report", WebviewUrl::App(format!("index.html#/report/{id}").into()))
+    let builder = WebviewWindowBuilder::new(&app, "report", WebviewUrl::App(format!("index.html#/report/{id}").into()))
         .title("总结报告")
         .inner_size(1120.0, 820.0)
-        .min_inner_size(720.0, 520.0)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .min_inner_size(720.0, 520.0);
+    // 和主窗口一样：标题栏透明，红绿灯放在 60px 高的顶栏里垂直居中（tao 的算法下按钮中心距顶 = y − 2）
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(19.0, 32.0));
+    builder.build().map_err(|e| e.to_string())?;
     Ok(())
 }
 

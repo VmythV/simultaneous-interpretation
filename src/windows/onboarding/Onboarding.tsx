@@ -69,20 +69,23 @@ export function Onboarding() {
           {step === 2 && <BasicsForm draft={draft} onChange={setDraft} presets={presets} />}
         </div>
       </div>
-      <footer className="flex h-16 shrink-0 items-center justify-between border-t border-line px-8">
-        <Button variant="ghost" onClick={() => setStep(step - 1)} disabled={step === 0}>
-          上一步
-        </Button>
-        <div className="flex items-center gap-3">
-          {step === 1 && (
-            <Button variant="ghost" onClick={skipTranslate}>
-              暂不翻译，只转文字
-            </Button>
-          )}
-          {!canNext && <span className="text-xs text-fg-3">请先填写 API Key</span>}
-          <Button variant="primary" onClick={() => void next()} disabled={!canNext}>
-            {step === 2 ? "完成，开始使用" : "下一步"}
+      {/* 底栏按钮和上面的内容列（max-w-[560px] px-8）左右对齐；「上一步」左移内边距，文字和内容左边对齐 */}
+      <footer className="h-16 shrink-0 border-t border-line">
+        <div className="mx-auto flex h-full max-w-[560px] items-center justify-between px-8">
+          <Button variant="ghost" className="-ml-3.5" onClick={() => setStep(step - 1)} disabled={step === 0}>
+            上一步
           </Button>
+          <div className="flex items-center gap-3">
+            {step === 1 && (
+              <Button variant="ghost" onClick={skipTranslate}>
+                暂不翻译，只转文字
+              </Button>
+            )}
+            {!canNext && <span className="text-xs text-fg-3">请先填写 API Key</span>}
+            <Button variant="primary" onClick={() => void next()} disabled={!canNext}>
+              {step === 2 ? "完成，开始使用" : "下一步"}
+            </Button>
+          </div>
         </div>
       </footer>
     </div>
