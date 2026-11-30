@@ -204,11 +204,13 @@ impl Summarizer {
     }
 
     /// 进行中：送入目前的全部句子（按时间顺序）；切出已经完整的片段，在后台整理
+    ///
+    /// 内部用 tokio::spawn，必须在 Tokio 运行时里调用（flush 同理），否则会 panic
     pub fn feed(&self, lines: &[Line], labels: &HashMap<String, String>) {
         self.inner.feed(lines, labels, false);
     }
 
-    /// 「立即总结」：把还没整理的内容马上整理
+    /// 「立即总结」：把还没整理的内容马上整理。必须在 Tokio 运行时里调用
     pub fn flush(&self, lines: &[Line], labels: &HashMap<String, String>) {
         self.inner.feed(lines, labels, true);
     }

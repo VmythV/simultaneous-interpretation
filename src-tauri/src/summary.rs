@@ -130,12 +130,19 @@ impl SummaryHub {
     }
 
     /// 「立即总结」：把还没整理的内容马上整理
+    ///
+    /// 同步命令在主线程上执行，主线程没有 Tokio 运行时；flush 内部会 tokio::spawn，
+    /// 直接调用会 panic 导致闪退，所以放到 Tauri 的异步运行时里执行
     pub fn summarize_now(&self, app: &AppHandle) -> Result<(), String> {
-        let guard = self.live.lock().unwrap();
-        let Some(live) = guard.as_ref() else { return Err("现在没有在记录".into()) };
+        let summarizer = match self.live.lock().unwrap().as_ref() {
+            Some(live) => live.summarizer.clone(),
+            None => return Err("现在没有在记录".into()),
+        };
         let Some(record) = app.state::<AppState>().history.current_record() else { return Err("现在没有在记录".into()) };
         let (lines, labels) = history::summary_input(&record);
-        live.summarizer.flush(&lines, &labels);
+        tauri::async_runtime::spawn(async move {
+            summarizer.flush(&lines, &labels);
+        });
         Ok(())
     }
 
